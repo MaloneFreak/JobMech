@@ -1,0 +1,28 @@
+{
+ "data": {
+  "jobs": [
+   {
+    "job_id": "js==1",
+    "job_title": "Working Student Controlling",
+    "employer_name": "Kontor Beispiel GmbH",
+    "job_city": "Hamburg",
+    "job_state": "Hamburg",
+    "job_country": "DE",
+    "job_latitude": 53.55,
+    "job_longitude": 9.99,
+    "job_is_remote": false,
+    "job_apply_link": "https://jobs.example.com/js1",
+    "job_posted_at_datetime_utc": "{{ago:1}}",
+    "job_description": "Support controlling with Excel. Fluent English."
+   },
+   {
+    "job_id": "js2",
+    "job_title": "Working Student Controlling",
+    "employer_name": "Elsewhere Inc",
+    "job_city": "Vienna",
+    "job_country": "AT",
+    "job_apply_link": "https://jobs.example.com/js2"
+   }
+  ]
+ }
+}

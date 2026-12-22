@@ -7,6 +7,7 @@ $ExpectedKey = 'Bearer test-key-123'
 $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
 $listener.Start()
 $seen = @{}
+$asked = New-Object System.Collections.ArrayList      # what the job sources were asked, for the Radar suite
 
 function Send-Raw($stream, [string]$text) {
   $b = [Text.Encoding]::UTF8.GetBytes($text)
@@ -72,6 +73,35 @@ while ($true) {
       if ($kind -eq 'evil') { Send-Json $stream 200 '{"tag_name":"v9.9.9","html_url":"https://evil.example/download","draft":false,"prerelease":false}'; continue }
       if ($kind -eq 'pre') { Send-Json $stream 200 ('{"tag_name":"v99.0.0","html_url":"' + $page + '","draft":false,"prerelease":true}'); continue }
       Send-Json $stream 404 '{"message":"Not Found"}'
+      continue
+    }
+
+    # ---- job boards, for the Radar: answers come from tests\fixtures\radar. {{ago:3}} in a file is the time three days ago, {{in:3}} in three days.
+    # /radar/day2/... serves the same files with those in the day2 folder in front; a file that says GONE is a 404.
+    if ($path -eq '/radar/log') { Send-Json $stream 200 (ConvertTo-Json @($asked) -Compress); $asked.Clear(); continue }
+    if ($path -match '^/radar/(day1|day2)/([^?]+)\??(.*)$') {
+      $day = $Matches[1]; $rest = [Uri]::UnescapeDataString($Matches[2]); $q = $Matches[3]
+      $extra = ''
+      if ($headers.ContainsKey('x-rapidapi-key')) { $extra = ' key=' + $headers['x-rapidapi-key'] }
+      [void]$asked.Add($path + $extra)
+      # Gupy's server for candidates: JSON-RPC in, one event out. Everything it knows is in one list.
+      if ($rest -eq 'gupy') { $asked[$asked.Count - 1] = "$path $body"; $rpc = ($body | ConvertFrom-Json).params; $rest = $(if ($rpc.name -eq 'get_job_by_id') { "gupy-job-$($rpc.arguments.id)" } elseif ($rpc.arguments.offset -gt 0) { 'gupy-empty' } else { 'gupy-list' }) }
+      if ($rest -match '^down/') { Send-Json $stream 503 '{}'; continue }
+      if ($rest -match 'jobdetails/(.+)$') { $rest = 'ba/job-' + [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[1])) }
+      elseif ($rest -match '^ba/' -and $q -match 'size=1(&|$)') { $rest = $(if ($q -match 'wo=2') { 'ba/place-known' } else { 'ba/place-unknown' }) }
+      elseif ($rest -match '^ba/') { $rest = 'ba/list' }
+      $name = ($rest -replace '[^\w-]+', '-').Trim('-')
+      $file = @("$PSScriptRoot\fixtures\radar\$day\$name.txt", "$PSScriptRoot\fixtures\radar\$name.txt") | Where-Object { Test-Path $_ } | Select-Object -First 1
+      if (-not $file -and $rest -notmatch '^gupy') { Send-Json $stream 404 '{}'; continue }
+      $answer = $(if ($file) { [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8) } elseif ($rest -match '^gupy-job') { '{"error":"Resource not found"}' } else { '{"data":{"data":[]}}' })
+      if ($answer.StartsWith('GONE')) { Send-Json $stream 404 '{}'; continue }
+      $answer = [regex]::Replace($answer, '\{\{(ago|unix|in):(\d+)\}\}', {
+        param($m)
+        $t = [DateTime]::UtcNow.AddDays($(if ($m.Groups[1].Value -eq 'in') { 1 } else { -1 }) * [int]$m.Groups[2].Value).AddMinutes(-5)
+        if ($m.Groups[1].Value -eq 'unix') { [string][long]($t - [DateTime]'1970-01-01').TotalSeconds } else { $t.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+      })
+      if ($rest -match '^gupy') { $answer = "event: message`ndata: " + (ConvertTo-Json @{ jsonrpc = '2.0'; id = 1; result = @{ content = @(@{ type = 'text'; text = $answer }) } } -Depth 6 -Compress) + "`n`n" }
+      Send-Json $stream 200 $answer
       continue
     }
 

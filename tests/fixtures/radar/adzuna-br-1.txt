@@ -1,0 +1,19 @@
+{
+ "results": [
+  {
+   "id": "9001",
+   "title": "Enfermeiro Plantonista",
+   "company": {
+    "display_name": "Clínica da Serra"
+   },
+   "location": {
+    "display_name": "Nova Lima, Minas Gerais"
+   },
+   "latitude": -19.99,
+   "longitude": -43.85,
+   "redirect_url": "https://www.adzuna.com.br/land/ad/9001",
+   "created": "{{ago:1}}",
+   "description": "Clínica busca enfermeiro para plantões…"
+  }
+ ]
+}

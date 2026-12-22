@@ -1,0 +1,323 @@
+// Radar set-up: three steps the first time (CV, wishes, review), and one form with everything later on.
+import { state, saveMemory } from '../store.js';
+import { h, ic, mount, clear, toast, field, switchEl, busy } from '../ui.js';
+import { app as hostApp } from '../host.js';
+import { storyEditor } from './parts.js';
+import { readiness } from '../ai/client.js';
+import { proposeSearch } from '../ai/pipeline.js';
+import * as engine from '../radar/engine.js';
+import { SOURCES, aboutSource } from '../radar/sources.js';
+import { boardFromUrl } from '../radar/companies.js';
+import { townNames } from '../radar/places.js';
+import { COUNTRIES, CODES, EDUCATION, countryOf } from '../radar/countries.js';
+import { typesOf, LANGUAGES, LEVELS, typeLabel, normalizeProfile, applyProposal, parseLanguages, missing, saveKey, removeKey, keyInfo } from '../radar/profile.js';
+import { tr } from '../i18n.js';
+
+const { radar } = engine;
+
+// ---------------------------------------------------------------------------------- small editors
+
+/** A list of short entries. Enter or a comma adds one; what is still in the field counts as entered. */
+export function chipsEditor(values, { placeholder = '', max = 30, label = '', check = null } = {}) {
+  const items = [...values];
+  const box = h('div.gapchips');
+  const input = h('input.input', { type: 'text', placeholder, spellcheck: 'false', 'aria-label': label || placeholder });
+  const draw = () => mount(box, items.map((t, i) => h('span.gapchip', t, h('button', { title: tr`Remove ${t}`, onclick: () => { items.splice(i, 1); draw(); } }, ic('x', 12)))));
+  const add = () => {
+    const parts = input.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+    for (const t of parts) {
+      const problem = check ? check(t) : '';
+      if (problem) { toast(problem, { type: 'bad' }); return false; }
+      if (items.length < max && !items.some((x) => x.toLowerCase() === t.toLowerCase())) items.push(t);
+    }
+    input.value = '';
+    draw();
+    return true;
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || (e.key === ',' && !check)) { e.preventDefault(); add(); }
+    if (e.key === 'Backspace' && !input.value && items.length) { items.pop(); draw(); }
+  });
+  input.addEventListener('blur', () => { if (input.value.trim()) add(); });
+  draw();
+  return { el: h('div.col', box, input), input, get: () => { if (input.value.trim()) add(); return [...items]; } };
+}
+
+function typesEditor(values, country) {
+  const TYPES = typesOf(country);
+  const on = new Set(values);
+  const el = h('div.row.wrap');
+  const draw = () => mount(el, TYPES.map((t) => h('button.pick' + (on.has(t.id) ? '.on' : ''), { type: 'button', 'aria-pressed': String(on.has(t.id)), onclick: () => { if (on.has(t.id)) on.delete(t.id); else on.add(t.id); draw(); } }, on.has(t.id) ? ic('check', 13) : null, t.label)));
+  draw();
+  return { el, get: () => TYPES.map((t) => t.id).filter((id) => on.has(id)) };
+}
+
+function placesEditor(values, country) {
+  const rows = (values.length ? values : [{ name: '', km: 30 }]).map((x) => ({ ...x }));
+  const el = h('div.col');
+  const names = h('datalist', { id: 'radar-towns' }, townNames(400, country).map((n) => h('option', { value: n })));
+  const draw = () => mount(el, names, rows.map((r, i) => {
+    const name = h('input.input', { type: 'text', value: r.name, placeholder: countryOf(country).ui.place, list: 'radar-towns', spellcheck: 'false', 'aria-label': tr('Place') });
+    name.addEventListener('input', () => { r.name = name.value; delete r.lat; delete r.lon; });
+    const km = h('select.select', { style: { width: '150px' }, 'aria-label': tr('Distance') }, [...new Set([5, 10, 20, 30, 50, 75, 100, 200, r.km])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === r.km }, tr`up to ${n} km`)));
+    km.addEventListener('change', () => { r.km = Number(km.value); });
+    return h('div.row', h('div.grow', name), km, rows.length > 1 ? h('button.btn.btn-icon.btn-ghost', { title: tr('Remove this place'), onclick: () => { rows.splice(i, 1); draw(); } }, ic('x', 16)) : null);
+  }), rows.length < 4 ? h('div', h('button.btn.btn-sm.btn-ghost', { onclick: () => { rows.push({ name: '', km: 30 }); draw(); } }, ic('plus', 14), tr('Another place'))) : null);
+  draw();
+  return { el, get: () => rows.filter((r) => r.name.trim()).map((r) => ({ ...r, name: r.name.trim() })) };
+}
+
+/** Where to look: places with a radius, the whole country, remote jobs. */
+function whereEditor(p) {
+  const places = placesEditor(p.places, p.country);
+  let { anywhere, remote } = p;
+  return {
+    el: h('div.col.gap-16',
+      field(tr('Place'), places.el),
+      h('div', switchEl(anywhere, (v) => { anywhere = v; }, tr`Anywhere ${countryOf(p.country).in}: I would move for the right job`),
+        h('div.small.muted.mt-4', tr('Jobs near the places above rank higher. You can also leave the place empty.'))),
+      switchEl(remote, (v) => { remote = v; }, tr('Remote jobs too'))),
+    get: () => ({ places: places.get(), anywhere, remote }),
+  };
+}
+
+function languagesEditor(values) {
+  const rows = values.map((x) => ({ ...x }));
+  const el = h('div.col');
+  const draw = () => mount(el, rows.map((r, i) => {
+    const lang = h('select.select', { 'aria-label': tr('Language') }, LANGUAGES.filter(([c]) => c === r.code || !rows.some((x) => x.code === c)).map(([c, n]) => h('option', { value: c, selected: c === r.code }, tr(n))));
+    lang.addEventListener('change', () => { r.code = lang.value; draw(); });
+    const level = h('select.select', { style: { width: '150px' }, 'aria-label': tr('Level') }, h('option', { value: '', selected: !r.level }, tr('Level?')), LEVELS.map((l) => h('option', { value: l, selected: l === r.level }, l === 'native' ? tr('Native') : l)));
+    level.addEventListener('change', () => { r.level = level.value; });
+    return h('div.row', h('div.grow', lang), level, h('button.btn.btn-icon.btn-ghost', { title: tr('Remove this language'), onclick: () => { rows.splice(i, 1); draw(); } }, ic('x', 16)));
+  }), rows.length < LANGUAGES.length ? h('div', h('button.btn.btn-sm.btn-ghost', { onclick: () => { rows.push({ code: LANGUAGES.find(([c]) => !rows.some((x) => x.code === c))[0], level: '' }); draw(); } }, ic('plus', 14), tr('Add a language'))) : null);
+  draw();
+  return { el, get: () => rows.map((r) => ({ ...r })) };
+}
+
+const numberInput = (value, placeholder, max) => h('input.input', { type: 'number', min: 0, max, value: value == null ? '' : value, placeholder });
+
+/** Key of one job source: saved encrypted by the host and bound to that source's address. */
+function keyRow(id, { onChange = () => {} } = {}) {
+  const row = h('div');
+  const draw = (info) => {
+    if (info.exists) {
+      mount(row, h('div.row', h('span.chip.chip-ok', ic('lock', 12), tr('Key saved')), h('span.mono.small.muted', info.hint || ''), h('div.grow'),
+        h('button.btn.btn-sm.btn-ghost', { onclick: () => draw({ exists: false }) }, tr('Replace')),
+        h('button.btn.btn-sm.btn-ghost.btn-danger', { onclick: async () => { await removeKey(id); draw({ exists: false }); onChange(); } }, tr('Remove'))));
+      return;
+    }
+    const inp = h('input.input', { type: 'password', placeholder: id === 'adzuna' ? tr('Application key') : tr('RapidAPI key'), autocomplete: 'off', spellcheck: 'false' });
+    const save = h('button.btn', tr('Save key'));
+    const doSave = async () => {
+      const v = inp.value.trim();
+      if (!v) { inp.focus(); return; }
+      try { await saveKey(id, v); inp.value = ''; draw(await keyInfo(id)); toast(tr('Key saved. It is stored encrypted for your Windows account and never shown again.')); onChange(); } catch (e) { toast(e.message || String(e), { type: 'bad' }); }
+    };
+    save.addEventListener('click', doSave);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSave(); });
+    mount(row, h('div.row', h('div.grow', inp), save));
+  };
+  keyInfo(id).then(draw).catch(() => draw({ exists: false }));
+  return row;
+}
+
+function sourcesEditor(profile) {
+  const src = { ...profile.sources };
+  const follow = chipsEditor(profile.follow, {
+    placeholder: 'https://jobs.lever.co/company', max: 40, label: tr('Career page'),
+    check: (t) => (boardFromUrl(t) ? '' : tr('JobMech can read career pages run by Greenhouse, Lever, Ashby, SmartRecruiters, Personio or Recruitee. This address is not one of them.')),
+  });
+  const appId = h('input.input', { type: 'text', value: src.adzunaId, placeholder: tr('Application ID'), spellcheck: 'false', autocomplete: 'off', 'aria-label': tr('Adzuna application ID') });
+  appId.addEventListener('input', () => { src.adzunaId = appId.value.trim(); });
+  const extra = {
+    companies: () => field(tr('Follow more employers'), follow.el, tr('Paste the address of their career page and press Enter.')),
+    adzuna: () => h('div.grid-2', field(tr('Application ID'), appId), field(tr('Application key'), keyRow('adzuna'))),
+    jsearch: () => field(tr('Key'), keyRow('jsearch')),
+  };
+  const el = h('div.col.gap-12', countryOf(profile.country).sources.map((id) => {
+    const s = SOURCES[id];
+    const more = h('div.mt-8' + (src[id] && extra[id] ? '' : '.hidden'), extra[id] ? extra[id]() : null);
+    return h('div.source',
+      h('div.row', switchEl(src[id], (v) => { src[id] = v; more.classList.toggle('hidden', !v || !extra[id]); }, s.name), id === 'adzuna' ? h('span.chip.chip-ok', tr('Recommended')) : null, h('div.grow'),
+        s.signup ? h('a.small.row.gap-4', { onclick: () => hostApp.openExternal(s.signup) }, tr('Get a free key'), ic('external', 12)) : null),
+      h('div.small.muted', aboutSource(id, profile.country)), more);
+  }));
+  return { el, get: () => ({ sources: { ...src }, follow: follow.get() }) };
+}
+
+// ---------------------------------------------------------------------------------- the full form
+
+/** Every setting of a search. `get()` returns the profile as edited. */
+function searchForm(p) {
+  const land = countryOf(p.country);
+  const titles = chipsEditor(p.titles, { placeholder: land.ui.titles, max: 6, label: tr('Jobs you want') });
+  const also = chipsEditor(p.also, { placeholder: land.ui.also, max: 12, label: tr('Other names') });
+  const types = typesEditor(p.types, land.code);
+  const where = whereEditor(p);
+  const langs = languagesEditor(p.languages);
+  const skills = chipsEditor(p.skills, { placeholder: tr('For example: Excel, wound care, forklift licence'), max: 30, label: tr('Skills') });
+  const years = numberInput(p.years, tr('Not stated'), 50);
+  const hours = numberInput(p.maxHours, tr('No limit'), 60);
+  let visa = p.needsVisa;
+  let { pcd } = p;
+  const education = h('select.select', { 'aria-label': tr('Education') }, h('option', { value: '', selected: !p.education }, tr('Not stated')), EDUCATION.map((e) => h('option', { value: e.id, selected: e.id === p.education }, e.label)));
+  let agencies = p.never.agencies;
+  const words = chipsEditor(p.never.words, { placeholder: land.ui.never, max: 30, label: tr('Words to avoid') });
+  const companies = chipsEditor(p.never.companies, { placeholder: tr('Name of the employer'), max: 100, label: tr('Employers to avoid') });
+  const sources = sourcesEditor(p);
+  let auto = p.auto;
+  const section = (title, id, ...kids) => h('section.card.card-pad.col.gap-16', { id: 'radar-' + id }, h('div.h2', title), kids);
+
+  const el = h('div.col.gap-16',
+    section(tr('The job'), 'job',
+      field(tr('Jobs you want'), titles.el, tr('Short job titles find the most. Enter adds one.')),
+      field(tr('Other names for these jobs'), also.el, land.ui.alsoHint),
+      field(tr('Kind of job'), types.el, tr('Choose none to see all kinds.'))),
+    section(tr`Where ${land.in}`, 'where', where.el),
+    section(tr('You'), 'you',
+      field(tr('Languages'), langs.el, tr('Ads that ask for more than you have are marked and rank lower.')),
+      field(tr('Skills'), skills.el, tr('Tools, methods and licences an ad would name. Each one found in an ad raises its score.')),
+      h('div.grid-2', field(tr('Years of experience in these jobs'), years), field(tr('Most hours per week'), hours)),
+      land.education ? field(tr('Education'), education, tr('Ads that insist on more are marked and rank lower.')) : null,
+      land.visa ? switchEl(visa, (v) => { visa = v; }, tr('I need an employer who helps with a visa or work permit')) : null,
+      land.education ? switchEl(pcd, (v) => { pcd = v; }, tr('Include jobs reserved for people with disabilities (PcD)')) : null),
+    section(tr('Never show'), 'never',
+      field(tr('Words in the job title'), words.el), field(tr('Employers'), companies.el),
+      switchEl(agencies, (v) => { agencies = v; }, tr('Leave out staffing agencies'))),
+    section(tr('Where to look'), 'sources', sources.el,
+      switchEl(auto, (v) => { auto = v; }, tr`Search by itself every ${engine.EVERY_HOURS} hours while JobMech is open`)));
+
+  const num = (i) => (i.value.trim() === '' ? null : Number(i.value));
+  return {
+    el,
+    get: () => normalizeProfile({
+      ...p, on: true, auto, titles: titles.get(), also: also.get(), types: types.get(), ...where.get(), languages: langs.get(), skills: skills.get(), education: education.value, pcd,
+      years: num(years), maxHours: num(hours), needsVisa: visa, never: { words: words.get(), companies: companies.get(), agencies }, ...sources.get(),
+    }),
+  };
+}
+
+/** Saves the form. Returns false, with a message on the screen, when something is missing. */
+async function store(form, btn) {
+  const next = form.get();
+  const lack = missing(next);
+  if (lack) { toast(lack, { type: 'bad' }); return false; }
+  busy(btn, true, tr(' Saving'));
+  try { await engine.updateProfile(next); return true; } catch (e) { toast(e.message || String(e), { type: 'bad' }); return false; } finally { busy(btn, false); }
+}
+
+// ---------------------------------------------------------------------------------- edit
+
+export async function editView(root, shell, to = '') {
+  const form = searchForm(radar.profile);
+  const save = h('button.btn.btn-accent', ic('search', 16), tr('Save and search'));
+  save.addEventListener('click', async () => { if (await store(form, save)) shell.navigate('radar', { search: true }); });
+  mount(root,
+    h('div.topbar', h('div.title.grow', h('div.display', tr`Edit search ${countryOf(radar.country).in}`), h('div.small.muted.mt-4', tr('Ads you already have are judged again when you save.')))),
+    h('div.scroll', h('div.page', { style: { maxWidth: '760px' } }, form.el)),
+    h('div.actionbar', h('button.btn.btn-ghost', { onclick: () => shell.navigate('radar') }, tr('Cancel')), h('div.grow'), save));
+  const target = to && root.querySelector('#radar-' + to);
+  if (target) target.scrollIntoView({ block: 'start' });
+  return () => clear(root);
+}
+
+// ---------------------------------------------------------------------------------- first time, in three steps
+
+export async function setupView(root, shell) {
+  let step = 0;
+  let p = engine.starter(radar.country);
+  if (!p.languages.length) p.languages = parseLanguages(state.profile.languages);
+  let busyCtrl = null;
+  let closed = false;
+  const names = [tr('Your CV'), tr('What you want'), tr('Check')];
+
+  const dots = () => { const el = h('div.steps'); names.forEach((n, i) => { if (i) el.appendChild(h('span.bar')); el.appendChild(h('div.step' + (i === step ? '.on' : i < step ? '.done' : ''), h('span.n', i < step ? ic('check', 11) : String(i + 1)), n)); }); return el; };
+  const frame = (title, text, body, ...actions) => mount(root,
+    h('div.topbar', h('div.title.grow', h('div.display', title), h('div.small.muted.mt-4', text)), dots()),
+    h('div.scroll', h('div.page', { style: { maxWidth: '760px' } }, body)),
+    h('div.actionbar', actions));
+  const back = (n) => h('button.btn.btn-ghost', { onclick: () => { if (busyCtrl) busyCtrl.abort(); go(n); } }, ic('arrowLeft', 16), tr('Back'));
+  const others = () => engine.active().filter((c) => c !== radar.country);
+  const go = (n) => { step = n; [cv, wishes, check][n](); };
+
+  function cv() {
+    const known = (state.memory.story || '').trim().length >= 80;
+    const story = storyEditor({ value: state.memory.story });
+    story.textarea.style.minHeight = '280px';
+    const next = h('button.btn.btn-accent', tr('Continue'), ic('arrowRight', 16));
+    next.addEventListener('click', async () => {
+      state.memory.story = story.value.trim();
+      await saveMemory();
+      go(1);
+    });
+    const lands = h('div.row.wrap', { id: 'radar-country' }, CODES.map((c) => h('button.pick' + (c === radar.country ? '.on' : ''), {
+      type: 'button', 'aria-pressed': String(c === radar.country),
+      onclick: async () => {
+        if (c === radar.country) return;
+        state.memory.story = story.value.trim();
+        await saveMemory();
+        shell.navigate('radar', { country: c });
+      },
+    }, c === radar.country ? ic('check', 13) : null, tr(COUNTRIES[c].name))));
+    frame(tr('Find jobs with the Radar'), tr('The Radar reads job boards and career pages for you and shows the ads that fit.'),
+      h('div.col', field(tr('Where do you want to work?'), lands, tr('Each country has a search of its own. You can add the other one later.')), known ? h('div.notice.ok', ic('check', 16), h('div', tr('JobMech already knows your background. Update it here if something is missing.'))) : null,
+        story.textarea, story.zone, story.chips, story.input,
+        h('div.tiny.muted', tr('Your background stays on this computer. Job boards never see it: they are only asked for job titles, places and kinds of job.'))),
+      others().length ? h('button.btn.btn-ghost', { onclick: () => shell.navigate('radar', { country: others()[0] }) }, ic('arrowLeft', 16), tr`Back to ${tr(COUNTRIES[others()[0]].name)}`) : null, h('div.grow'), next);
+  }
+
+  function wishes() {
+    const land = countryOf(p.country);
+    const titles = chipsEditor(p.titles, { placeholder: land.ui.titles, max: 6, label: tr('Jobs you want') });
+    const types = typesEditor(p.types, land.code);
+    const where = whereEditor(p);
+    const note = h('textarea.textarea.selectable', { rows: 4, placeholder: land.ui.wishes });
+    note.value = p.wishes;
+    const status = h('div.small.muted.grow.ellipsis', { role: 'status' });
+    const next = h('button.btn.btn-accent', tr('Continue'), ic('arrowRight', 16));
+    const skip = h('button.btn.btn-ghost.hidden', tr('Continue without AI'));
+    const collect = () => { p = normalizeProfile({ ...p, titles: titles.get(), types: types.get(), ...where.get(), wishes: note.value }); };
+    skip.addEventListener('click', () => { if (busyCtrl) busyCtrl.abort(); collect(); go(2); });
+    next.addEventListener('click', async () => {
+      collect();
+      const ready = await readiness();
+      const material = (state.memory.story || '').trim().length >= 80 || p.wishes || p.titles.length;
+      if (!ready.ok || !material) { if (!ready.ok) toast(tr`${ready.reason} You can fill in the search by hand.`, { type: 'info' }); go(2); return; }
+      const ctrl = new AbortController();
+      busyCtrl = ctrl;
+      busy(next, true, tr(' Reading your background'));
+      skip.classList.remove('hidden');
+      try {
+        const said = [p.titles.length ? 'Jobs: ' + p.titles.join(', ') : '', p.types.length ? 'Kind of job: ' + p.types.map((t) => typeLabel(t, land.code)).join(', ') : '',
+          p.places.length ? 'Place: ' + p.places.map((x) => x.name).join(', ') : '', p.anywhere ? `Anywhere in ${land.name}, I would move` : '', p.remote ? 'Remote jobs too' : '', p.wishes].filter(Boolean).join('\n');
+        const o = await proposeSearch(said, { country: land.code, signal: ctrl.signal, onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; } });
+        if (closed || ctrl.signal.aborted) return;
+        p = applyProposal(p, o);
+        go(2);
+      } catch (e) {
+        if (closed || (e && e.name === 'AbortError')) return;
+        toast(tr`The AI could not read your background: ${e.message || e} You can fill in the search by hand.`, { type: 'bad' });
+        go(2);
+      } finally { busyCtrl = null; }
+    });
+    frame(tr('What are you looking for?'), tr('Fill in what you know. Your AI engine completes the rest from your CV, and you check it next.'),
+      h('div.card.card-pad.col.gap-16',
+        field(tr('Jobs you want'), titles.el, tr('Leave this empty to get proposals from your CV.')),
+        field(tr('Kind of job'), types.el, tr('Choose none to see all kinds.')),
+        where.el,
+        field(tr('Anything else that matters?'), note, land.visa ? tr('Your own words, in any language: languages, hours, visa, what you do not want.') : tr('Your own words, in any language: languages, hours, education, what you do not want.'))),
+      back(0), status, skip, next);
+  }
+
+  function check() {
+    const form = searchForm(p);
+    const start = h('button.btn.btn-accent', ic('target', 16), tr('Start the Radar'));
+    start.addEventListener('click', async () => { if (await store(form, start)) shell.navigate('radar', { search: true }); });
+    frame(tr('Is this right?'), tr('This is what the Radar will look for. Change anything; you can also do it later.'), form.el,
+      h('button.btn.btn-ghost', { onclick: () => { p = form.get(); p.on = false; go(1); } }, ic('arrowLeft', 16), tr('Back')), h('div.grow'), start);
+  }
+
+  go(0);
+  return () => { closed = true; if (busyCtrl) busyCtrl.abort(); clear(root); };
+}

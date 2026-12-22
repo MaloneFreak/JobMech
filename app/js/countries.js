@@ -268,7 +268,7 @@ export const COUNTRIES = [
   }),
   c('BR', 'Brazil', 'br', {
     photo: 'omit', permit: false,
-    rules: ['Currículo de uma a duas páginas, com "Objetivo" no topo', 'Sem foto e sem números de documentos', 'Carta de apresentação curta e cordial'],
+    rules: ['One to two page currículo with an "Objetivo" at the top', 'No photo and no document numbers', 'Short and friendly cover letter'],
   }),
   c('JP', 'Japan', 'intl', {
     photo: 'expected', birth: true, nationality: true,

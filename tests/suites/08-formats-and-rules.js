@@ -74,6 +74,22 @@ T.run('08-formats-and-rules', async () => {
   ok('stock phrases, placeholders, exclamation marks and "I" in bullets are flagged', kinds('phrase').length === 1 && kinds('placeholder')[0] === '[Company Name]' && kinds('tone').length === 1 && kinds('pronoun')[0] === 'Ich', q.flags.map((f) => f.kind));
   ok('too many pages are reported for both documents', q.checks.some((x) => x.level === 'warn' && /CV: 3 pages/.test(x.title)) && q.checks.some((x) => /Cover letter: 2 pages/.test(x.title)), q.checks.map((x) => x.title));
 
+  // ---- one overused word proves nothing, several together do; phrases count at once, in every alphabet
+  const said = (lang, summary, para = '') => {
+    const a = u.clone(base);
+    Object.assign(a, { language: lang });
+    a.cv.summary = summary;
+    a.letter.paragraphs = [para || 'x'];
+    return hz.assess(a, hz.sourcesFor(a, store.memoryForAi())).flags.filter((f) => f.kind === 'phrase' && (f.path === 'cv.summary' || f.path === 'letter.paragraphs.0')).map((f) => f.match.toLowerCase());
+  };
+  eq('a single formal word is left alone', [said('en', 'Built a robust regression model in Python.'), said('de', 'Zudem DATEV als Anwenderin genutzt.'), said('en', 'Robust tests.', 'Furthermore, I know SQL.')], [[], [], []]);
+  eq('several of them in one document are reported', said('en', '', 'Furthermore, I built a robust and pivotal tool.').sort(), ['furthermore', 'pivotal', 'robust']);
+  eq('technical and financial terms are not mistaken for buzzwords', [said('en', 'Covered leveraged finance, leverage ratios and capacity utilization.'), said('pt', 'Ensino fundamental concluído. Além disso, curso de Excel.')], [[], []]);
+  eq('staged and inflated wording is reported at once', [said('en', 'Cut the report time to 1 hour, demonstrating strong ownership.'), said('en', 'This is more than just a job.'), said('en', 'Played a key role in the audit.'), said('en', 'Leveraging SAP for reports.')],
+    [[', demonstrating strong'], ['more than just'], ['played a key role'], ['leveraging']]);
+  eq('phrases with accents and umlauts are found too', [said('de', 'Ich blicke über den Tellerrand.'), said('de', 'Sorgfalt unter Beweis gestellt.'), said('fr', 'Étudiant passionné par la finance.'), said('pt', 'Não só relatórios, mas painéis.')],
+    [['über den tellerrand'], ['unter beweis'], ['passionné'], ['não só']]);
+
   // ---- what the AI returns is normalised, never trusted
   eq('JSON is read from fenced, chatty or slightly broken answers', [
     client.parseJsonLoose('```json\n{"a":1}\n```'), client.parseJsonLoose('Sure! {"a":[1,2,],}'), client.parseJsonLoose('<think>x</think>{"a":"line\nbreak"}'), client.parseJsonLoose('no json here'),

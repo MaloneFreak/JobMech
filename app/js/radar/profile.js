@@ -1,0 +1,180 @@
+// What the user is looking for. One plain file in the data folder, radar.json, with one search for each country:
+// written by the set-up screen, readable and editable by hand. Nothing in it leaves this computer except the search
+// words, places and kinds of job that a job board needs to answer a search.
+import { store as disk, secrets } from '../host.js';
+import { clamp } from '../util.js';
+import { COUNTRIES, CODES, EDUCATION, countryOf } from './countries.js';
+import { tr } from '../i18n.js';
+
+export const FILE = 'radar.json';
+
+/** The kinds of job that ads in a country tell apart: { id, label }. */
+export const typesOf = (country) => countryOf(country).types;
+export const typeLabel = (id, country = 'de') => (typesOf(country).find((x) => x.id === id) || { label: id }).label;
+
+export const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'];
+/** A1 = 1 ... C2 = 6, native = 7, nothing = 0. */
+export const levelRank = (l) => LEVELS.findIndex((x) => x.toLowerCase() === String(l || '').trim().toLowerCase()) + 1;
+
+export const LANGUAGES = [
+  ['de', 'German'], ['en', 'English'], ['fr', 'French'], ['es', 'Spanish'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'],
+  ['pl', 'Polish'], ['tr', 'Turkish'], ['ru', 'Russian'], ['uk', 'Ukrainian'], ['ar', 'Arabic'], ['zh', 'Chinese'], ['ro', 'Romanian'], ['hr', 'Croatian'], ['ja', 'Japanese'],
+];
+export const languageName = (code) => (LANGUAGES.find((l) => l[0] === code) || [code, code])[1];
+
+export function defaultProfile(country = 'de') {
+  const c = countryOf(country);
+  return {
+    country: c.code, on: false, auto: true,
+    titles: [], also: [], types: [], places: [], anywhere: false, remote: false,
+    languages: [], skills: [], years: null, maxHours: null, needsVisa: false, education: '', pcd: false,
+    never: { words: [], companies: [], agencies: false },
+    wishes: '',
+    sources: { ...Object.fromEntries(c.sources.map((id) => [id, true])), adzunaId: '' },
+    follow: [],
+    run: { last: '', ok: {}, visited: '', report: null },
+  };
+}
+
+const text = (v, max = 80) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
+function list(v, max, len = 80) {
+  const out = [];
+  for (const x of Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[,;\n]/) : []) {
+    const t = text(x, len);
+    if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  return out.slice(0, max);
+}
+const number = (v, a, b) => { const n = v === '' || v == null ? NaN : Number(v); return Number.isFinite(n) ? clamp(Math.round(n), a, b) : null; };
+
+/** Languages from free text such as "Portuguese (native), English (C2), German: B1". */
+export function parseLanguages(s) {
+  const out = [];
+  for (const part of String(s || '').split(/[,;\n]+/)) {
+    const hit = LANGUAGES.find(([, name]) => new RegExp('\\b' + name + '\\b', 'i').test(part))
+      || [['de', /\b(deutsch|alem[aã]o|allemand)/i], ['en', /\b(englisch|ingl[eê]s|anglais)/i], ['pt', /\b(portugiesisch|portugu[eê]s)/i], ['es', /\b(spanisch|espa[nñ]ol|espanhol)/i], ['fr', /\b(französisch|franc[eê]s|français)/i], ['it', /\b(italienisch|italiano)/i], ['ja', /\b(japanisch|japon[eê]s)/i]].find(([, re]) => re.test(part));
+    if (!hit || out.some((l) => l.code === hit[0])) continue;
+    const m = /\b([ABC][12])\b/i.exec(part);
+    const level = m ? m[1].toUpperCase()
+      : /native|mutter|matern|nativ|mother/i.test(part) ? 'native'
+        : /fluent|flie(ß|ss)end|verhandlung|business|fluente|advanced|avan[cç]ad/i.test(part) ? 'C1'
+          : /good|gut|bom|boa|upper/i.test(part) ? 'B2'
+            : /intermedi|konversation|mittel/i.test(part) ? 'B1'
+              : /basic|grund|b[aá]sic|beginner|no[cç][oõ]es/i.test(part) ? 'A2' : '';
+    out.push({ code: hit[0], level });
+  }
+  return out;
+}
+
+/** Any object, also one edited by hand, as a complete and valid profile. */
+export function normalizeProfile(raw) {
+  const p = raw && typeof raw === 'object' ? raw : {};
+  const c = countryOf(p.country);
+  const never = p.never && typeof p.never === 'object' ? p.never : {};
+  const src = p.sources && typeof p.sources === 'object' ? p.sources : {};
+  const run = p.run && typeof p.run === 'object' ? p.run : {};
+  return {
+    country: c.code,
+    on: p.on === true,
+    auto: p.auto !== false,
+    titles: list(p.titles, 6),
+    also: list(p.also, 12),
+    types: c.types.map((t) => t.id).filter((id) => Array.isArray(p.types) && p.types.includes(id)),
+    places: (Array.isArray(p.places) ? p.places : []).filter((x) => x && text(x.name)).slice(0, 4).map((x) => ({
+      name: text(x.name), km: number(x.km, 0, 200) ?? 30,
+      ...(Number.isFinite(x.lat) && Number.isFinite(x.lon) ? { lat: x.lat, lon: x.lon } : {}),
+    })),
+    anywhere: p.anywhere === true,
+    remote: p.remote === true,
+    languages: (Array.isArray(p.languages) ? p.languages : []).filter((l) => l && LANGUAGES.some(([c]) => c === l.code))
+      .filter((l, i, a) => a.findIndex((x) => x.code === l.code) === i)
+      .map((l) => ({ code: l.code, level: LEVELS[levelRank(l.level) - 1] || '' })),
+    skills: list(p.skills, 30, 50),
+    years: number(p.years, 0, 50),
+    maxHours: number(p.maxHours, 1, 60),
+    needsVisa: c.visa && p.needsVisa === true,
+    education: c.education && EDUCATION.some((e) => e.id === p.education) ? p.education : '',
+    pcd: c.education && p.pcd === true,
+    never: { words: list(never.words, 30, 50), companies: list(never.companies, 100), agencies: never.agencies === true },
+    wishes: String(p.wishes || '').trim().slice(0, 1500),
+    sources: {
+      ...Object.fromEntries(c.sources.map((id) => [id, src[id] !== false])), adzunaId: text(src.adzunaId, 40).replace(/[^\w-]/g, ''),
+    },
+    follow: list(p.follow, 40, 160),
+    run: {
+      last: text(run.last, 30), visited: text(run.visited, 30),
+      ok: run.ok && typeof run.ok === 'object' ? run.ok : {},          // when each source last answered
+      report: run.report && typeof run.report === 'object' ? run.report : null,
+    },
+  };
+}
+
+/**
+ * Fills the gaps of a profile with what the AI read in the CV. Whatever the user entered stays as it is; the proposal
+ * is raw model output, so everything goes through normalizeProfile.
+ */
+export function applyProposal(profile, o) {
+  const p = normalizeProfile(profile);
+  const a = normalizeProfile({
+    country: p.country, education: String(o.education || '').toLowerCase(), titles: o.titles, also: o.also, types: o.types, skills: o.skills, years: o.years, maxHours: o.maxHours,
+    languages: (Array.isArray(o.languages) ? o.languages : []).map((l) => (l ? { ...l, code: String(l.code || '').toLowerCase() } : l)),
+    never: { words: o.never },
+  });
+  if (!p.titles.length) p.titles = a.titles;
+  const known = new Set(p.titles.map((t) => t.toLowerCase()));
+  p.also = list([...p.also, ...a.also], 12).filter((t) => !known.has(t.toLowerCase()));
+  p.skills = list([...p.skills, ...a.skills], 30, 50);
+  for (const l of a.languages) {
+    const mine = p.languages.find((x) => x.code === l.code);
+    if (!mine) p.languages.push(l);
+    else if (!mine.level) mine.level = l.level;
+  }
+  if (!p.types.length) p.types = a.types;
+  if (p.years == null) p.years = a.years;
+  if (p.maxHours == null) p.maxHours = a.maxHours;
+  if (!p.education) p.education = a.education;
+  p.anywhere = p.anywhere || o.anywhere === true;
+  if (!p.places.length && !p.anywhere && text(o.place)) p.places = [{ name: text(o.place), km: 30 }];
+  p.needsVisa = p.needsVisa || (countryOf(p.country).visa && o.needsVisa === true);
+  // a word that is also part of a wanted title would hide exactly what the user is looking for
+  const wanted = searchTerms(p).join(' ').toLowerCase();
+  p.never.words = list([...p.never.words, ...a.never.words.filter((w) => !wanted.includes(w.toLowerCase()))], 30, 50);
+  return p;
+}
+
+/**
+ * The file as { country, usage, searches }: the country on the screen, the requests made against free plans, which
+ * all countries share, and one complete profile for each country.
+ */
+export async function loadSearches() {
+  const f = await disk.readJson(FILE, null);
+  const file = f && typeof f === 'object' ? f : {};
+  // the first version of the Radar knew one search, for Germany, and kept it at the top of the file
+  const from = file.searches && typeof file.searches === 'object' ? file.searches : Array.isArray(file.titles) ? { de: file } : {};
+  const usage = file.usage || (file.run && file.run.usage);
+  const searches = Object.fromEntries(CODES.map((code) => [code, normalizeProfile({ ...from[code], country: code })]));
+  const home = /^pt-BR/i.test(navigator.language) ? 'br' : 'de';
+  return {
+    country: COUNTRIES[file.country] ? file.country : CODES.find((code) => searches[code].on) || home,
+    usage: usage && typeof usage === 'object' ? usage : {}, searches,
+  };
+}
+export const saveSearches = ({ country, usage, searches }) => disk.writeJson(FILE, { v: 2, country, usage, searches });
+
+/** Every name to look for, the user's own words first. */
+export const searchTerms = (p) => list([...p.titles, ...p.also], 18);
+
+/** What still has to be filled in before a search makes sense, as a sentence; '' when ready. */
+export function missing(p) {
+  if (!p.titles.length) return tr('Add at least one job you want.');
+  if (!p.places.length && !p.remote && !p.anywhere) return tr`Add a place, or look anywhere ${countryOf(p.country).in}.`;
+  return '';
+}
+
+export const KEYS = {
+  adzuna: { host: 'api.adzuna.com', name: 'radar-adzuna' },
+  jsearch: { host: 'jsearch.p.rapidapi.com', name: 'radar-jsearch' },
+};
+export const saveKey = (id, value) => secrets.set(KEYS[id].name, value, KEYS[id].host);
+export const removeKey = (id) => secrets.remove(KEYS[id].name);
+export const keyInfo = (id) => secrets.info(KEYS[id].name);

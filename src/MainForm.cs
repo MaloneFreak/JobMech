@@ -142,8 +142,10 @@ namespace JobMech
                 catch (Exception)
                 {
                     MessageBox.Show(this,
-                        "JobMech needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.\n\n" +
-                        "Install the free \"Evergreen\" runtime from Microsoft and start JobMech again:\n" +
+                        Program.Say("JobMech needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.\n\n" +
+                        "Install the free \"Evergreen\" runtime from Microsoft and start JobMech again:\n",
+                        "O JobMech precisa do Microsoft Edge WebView2 Runtime, que falta neste computador.\n\n" +
+                        "Instale a vers\u00E3o gratuita \"Evergreen\" no site da Microsoft e abra o JobMech de novo:\n") +
                         "https://developer.microsoft.com/microsoft-edge/webview2/",
                         "JobMech", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     Close();
@@ -202,7 +204,7 @@ namespace JobMech
             catch (Exception ex)
             {
                 Log.Write("FATAL", "WebView2 start failed: " + ex);
-                MessageBox.Show(this, "JobMech could not start its window engine (WebView2).\n\n" + ex.Message,
+                MessageBox.Show(this, Program.Say("JobMech could not start its window engine (WebView2).", "O JobMech n\u00E3o conseguiu abrir a janela (WebView2).") + "\n\n" + ex.Message,
                     "JobMech", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Close();
             }

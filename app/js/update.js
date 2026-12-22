@@ -4,6 +4,7 @@
 import { http } from './host.js';
 import { state, saveSettings } from './store.js';
 import { isoDate } from './util.js';
+import { tr } from './i18n.js';
 
 export const RELEASES_API = 'https://api.github.com/repos/MaloneFreak/JobMech/releases/latest';
 export const RELEASES_PAGE = 'https://github.com/MaloneFreak/JobMech/releases/latest';
@@ -37,9 +38,9 @@ export async function checkForUpdate({ force = false, url = RELEASES_API } = {})
   if (!force && (u.check === false || u.lastCheck === today)) return available();
   try {
     const r = await http({ url, headers: { Accept: 'application/vnd.github+json' }, timeoutMs: 8000 });
-    if (r.status !== 200) throw new Error(`GitHub answered with error ${r.status}. Try again later.`);
+    if (r.status !== 200) throw new Error(tr`GitHub answered with error ${r.status}. Try again later.`);
     const j = JSON.parse(r.body || '{}');
-    if (!j.tag_name) throw new Error('GitHub did not name a release.');
+    if (!j.tag_name) throw new Error(tr('GitHub did not name a release.'));
     if (!j.draft && !j.prerelease) {
       u.latest = String(j.tag_name).trim().replace(/^v/i, '').slice(0, 20);
       // only ever link to the project's own pages

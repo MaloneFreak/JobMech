@@ -3,13 +3,15 @@
 // and adapts automatically when a provider reports a tight token limit.
 import { chat, chatJson, AiError, activeConfig, learnedLimitFor, noteLimit } from './client.js';
 import { budgetFor, cleanJobText, cleanStoryText, compactMemory, estimateTokens, hashText, splitStoryChunks } from './context.js';
-import { analysisPrompt, cvPrompt, letterPrompt, humanizePrompt, refinePrompt, tidyPrompt, interviewPrompt, digestPrompt, compactCv } from './prompts.js';
+import { analysisPrompt, cvPrompt, letterPrompt, humanizePrompt, refinePrompt, tidyPrompt, interviewPrompt, digestPrompt, searchPrompt, compactCv, sampleBlock } from './prompts.js';
 import { store as disk } from '../host.js';
-import { state } from '../store.js';
+import { state, activeSample } from '../store.js';
 import { country } from '../countries.js';
 import { normalizeLang } from '../doclang.js';
 import { sanitize, sanitizeDocs, textFields } from '../humanizer.js';
+import { styleExcerpt, styleStats } from '../style.js';
 import { deepSet, deepGet, clone } from '../util.js';
+import { tr } from '../i18n.js';
 
 const str = (v) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim());
 const arr = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
@@ -52,8 +54,8 @@ async function ensureDigest(cfg, budget, hooks = {}, force = false) {
   for (let i = 0; i < chunks.length; i++) {
     if (hooks.onStatus) {
       hooks.onStatus(chunks.length > 1
-        ? `Compacting large background (part ${i + 1} of ${chunks.length})`
-        : 'Compacting large background');
+        ? tr`Compacting large background (part ${i + 1} of ${chunks.length})`
+        : tr('Compacting large background'));
     }
     const r = await chat({
       ...digestPrompt(chunks[i], i + 1, chunks.length),
@@ -79,6 +81,20 @@ function memoryInput(task, { jobText = '', analysis = null, cv = null, maxTokens
 }
 
 /**
+ * The candidate's writing sample for one request: passages that take about a tenth of what the model can read, and
+ * `cost`, the tokens the whole block adds to the prompt. { style: null, cost: 0 } when there is no sample to follow.
+ */
+function styleInput(app, budget, scale = 1) {
+  const sample = activeSample();
+  if (!sample) return { style: null, cost: 0 };
+  const maxTokens = Math.max(170, Math.min(900, Math.floor(budget.maxInput * 0.09 * scale)));
+  const text = styleExcerpt(sample, { maxTokens, lang: app.language });
+  if (!text) return { style: null, cost: 0 };
+  const style = { text, perSentence: styleStats(text).perSentence };
+  return { style, cost: estimateTokens(sampleBlock(app, style)) };
+}
+
+/**
  * Runs one budgeted AI step. If the provider rejects the request as too large (HTTP 413 or
  * Requested > Limit), records the tighter limit, compacts further (including lossless story
  * distillation when helpful), and retries automatically.
@@ -95,7 +111,7 @@ async function runBudgeted(task, fn, hooks = {}) {
       if (e && e.kind === 'too_large' && attempt < scales.length - 1) {
         const nextLimit = e.tokenLimit > 0 ? e.tokenLimit : Math.floor(budget.maxTotal * 0.72);
         noteLimit(cfg, nextLimit);
-        if (hooks.onStatus) hooks.onStatus('Compacting prompt to fit model token limit');
+        if (hooks.onStatus) hooks.onStatus(tr('Compacting prompt to fit model token limit'));
         continue;
       }
       throw e;
@@ -151,6 +167,20 @@ export async function analyzeJob(jobText, opts = {}) {
     });
   }, opts);
   return normalizeAnalysis(raw);
+}
+
+/** Reads the user's background and wishes and proposes a job search for the Radar. Returns the raw proposal. */
+export async function proposeSearch(wishes, opts = {}) {
+  return runBudgeted('analysis', ({ budget, scale, digest }) => {
+    const said = cleanJobText(wishes, 500);
+    const maxTokens = Math.max(600, Math.floor((budget.maxInput - 950 - estimateTokens(said)) * scale));
+    const p = searchPrompt({ memory: memoryInput('analysis', { jobText: said, maxTokens, digest }), wishes: said, country: opts.country });
+    return chatJson({
+      ...p, temperature: 0.2, effort: 'low', expectedOut: 700, task: 'search',
+      signal: opts.signal, onDelta: opts.onDelta, onStatus: opts.onStatus,
+      validate: (o) => Array.isArray(o.titles),
+    });
+  }, opts);
 }
 
 // ---------------------------------------------------------------------------------- documents
@@ -238,17 +268,18 @@ export async function generateDocuments(app, hooks = {}) {
   const { signal, onStage = () => {}, onDelta, onStatus } = hooks;
   const base = { signal, onDelta, onStatus };
   const analysis = app.job && app.job.analysis;
-  snapshot(app, 'Before regenerating');
+  snapshot(app, tr('Before regenerating'));
 
   onStage('cv', 'run');
   const rawCv = await runBudgeted('cv', ({ budget, scale, digest }) => {
-    const avail = Math.max(1200, Math.floor((budget.maxInput - 1500) * scale));
+    const { style, cost } = styleInput(app, budget, scale);
+    const avail = Math.max(1200, Math.floor((budget.maxInput - 1740 - cost) * scale));
     const jobCap = Math.max(450, Math.min(1800, Math.floor(avail * 0.34)));
     const memCap = Math.max(700, avail - jobCap);
     const jobText = cleanJobText((app.job && app.job.text) || '', jobCap);
     const mem = memoryInput('cv', { jobText, analysis, maxTokens: memCap, digest });
     return chatJson({
-      ...cvPrompt(app, mem, { jobText }), ...base, temperature: 0.55, effort: 'medium', expectedOut: budget.expectedOut, task: 'cv',
+      ...cvPrompt(app, mem, { jobText, style }), ...base, temperature: 0.55, effort: 'medium', expectedOut: budget.expectedOut, task: 'cv',
       validate: (o) => Array.isArray(o.experience) || Array.isArray(o.education) || typeof o.summary === 'string',
     });
   }, base);
@@ -259,25 +290,26 @@ export async function generateDocuments(app, hooks = {}) {
     gaps: arr(rawCv.gaps).map(str).filter(Boolean).slice(0, 8),
   };
   if (!app.cv.experience.length && !app.cv.education.length) {
-    throw new AiError('The AI returned an empty CV. Your background may be missing: check Memory, then try again.', { kind: 'format' });
+    throw new AiError(tr('The AI returned an empty CV. Your background may be missing: check Memory, then try again.'), { kind: 'format' });
   }
   onStage('cv', 'done');
 
   onStage('letter', 'run');
   const rawLetter = await runBudgeted('letter', ({ budget, scale, digest }) => {
     const cvTok = estimateTokens(compactCv(app.cv));
-    const avail = Math.max(1000, Math.floor((budget.maxInput - 1350 - cvTok) * scale));
+    const { style, cost } = styleInput(app, budget, scale);
+    const avail = Math.max(1000, Math.floor((budget.maxInput - 1590 - cvTok - cost) * scale));
     const jobCap = Math.max(420, Math.min(1600, Math.floor(avail * 0.38)));
     const memCap = Math.max(550, avail - jobCap);
     const jobText = cleanJobText((app.job && app.job.text) || '', jobCap);
     const mem = memoryInput('letter', { jobText, analysis, cv: app.cv, maxTokens: memCap, digest });
     return chatJson({
-      ...letterPrompt(app, mem, state.profile, { jobText }), ...base, temperature: 0.65, effort: 'medium', expectedOut: budget.expectedOut, task: 'letter',
+      ...letterPrompt(app, mem, state.profile, { jobText, style }), ...base, temperature: 0.65, effort: 'medium', expectedOut: budget.expectedOut, task: 'letter',
       validate: (o) => Array.isArray(o.paragraphs) || typeof o.paragraphs === 'string' || typeof o.body === 'string',
     });
   }, base);
   app.letter = normalizeLetter(rawLetter, app);
-  if (!app.letter.paragraphs.length) throw new AiError('The AI returned an empty cover letter. Try again.', { kind: 'format' });
+  if (!app.letter.paragraphs.length) throw new AiError(tr('The AI returned an empty cover letter. Try again.'), { kind: 'format' });
   onStage('letter', 'done');
 
   app.editNotes = [];
@@ -289,7 +321,7 @@ export async function generateDocuments(app, hooks = {}) {
     } catch (e) {
       if (e && e.name === 'AbortError') throw e;
       // The drafts are complete; a failed polish must not cost the user the result.
-      app.editNotes = ['The editing pass could not run (' + (e.message || 'error') + '). The draft is unedited: run "Humanize again" from the Review tab.'];
+      app.editNotes = [tr`The editing pass could not run (${e.message || '?'}). The draft is unedited: run "Humanize again" from the Review tab.`];
       onStage('edit', 'fail', e.message);
     }
   } else {
@@ -307,14 +339,15 @@ async function runHumanizePass(app, fields, scope, hooks = {}) {
   const fieldsTok = estimateTokens(JSON.stringify(fields));
   const cvRefTok = scope === 'letter' && app.cv ? estimateTokens(compactCv(app.cv)) : 0;
   return runBudgeted(task, ({ budget, scale, digest }) => {
-    const memCap = Math.max(600, Math.floor((budget.maxInput - 850 - fieldsTok - cvRefTok) * scale));
+    const { style, cost } = styleInput(app, budget, scale);
+    const memCap = Math.max(600, Math.floor((budget.maxInput - 1190 - fieldsTok - cvRefTok - cost) * scale));
     const mem = memoryInput(task, {
       jobText: (app.job && app.job.text) || '', analysis,
       cv: scope === 'letter' ? app.cv : null,
       maxTokens: memCap, digest,
     });
     return chatJson({
-      ...humanizePrompt(app, mem, fields, { scope }),
+      ...humanizePrompt(app, mem, fields, { scope, style }),
       signal: hooks.signal, onDelta: hooks.onDelta, onStatus: hooks.onStatus,
       temperature: 0.35, effort: 'medium', expectedOut: budget.expectedOut, task: 'edit',
       validate: (o) => o.edits && typeof o.edits === 'object',
@@ -336,12 +369,13 @@ export async function humanize(app, hooks = {}) {
   const combinedBudget = budgetFor(cfg, learnedLimitFor(cfg), 'edit');
   const fieldsTok = estimateTokens(JSON.stringify(fields));
   const storyTok = estimateTokens(cleanStoryText(state.memory.story));
-  const shouldSplit = hasBoth && (combinedBudget.tight || fieldsTok + storyTok + 1100 > combinedBudget.maxInput);
+  const styleTok = styleInput(app, combinedBudget).cost;
+  const shouldSplit = hasBoth && (combinedBudget.tight || fieldsTok + storyTok + styleTok + 1440 > combinedBudget.maxInput);
 
   const runSplit = async () => {
-    if (hooks.onStatus) hooks.onStatus('Editing CV (1 of 2)');
+    if (hooks.onStatus) hooks.onStatus(tr('Editing CV (1 of 2)'));
     const rCv = await runHumanizePass(app, cvFields, 'cv', hooks);
-    if (hooks.onStatus) hooks.onStatus('Editing cover letter (2 of 2)');
+    if (hooks.onStatus) hooks.onStatus(tr('Editing cover letter (2 of 2)'));
     const rLt = await runHumanizePass(app, letterFields, 'letter', hooks);
     return {
       edits: Object.assign({}, rCv.edits, rLt.edits),
@@ -396,19 +430,20 @@ export async function refine(app, target, instruction, hooks = {}) {
   const analysis = app.job && app.job.analysis;
   const docTok = estimateTokens(JSON.stringify(doc));
   const res = await runBudgeted(task, ({ budget, scale, digest }) => {
-    const avail = Math.max(900, Math.floor((budget.maxInput - 1100 - docTok) * scale));
+    const { style, cost } = styleInput(app, budget, scale);
+    const avail = Math.max(900, Math.floor((budget.maxInput - 1340 - docTok - cost) * scale));
     const jobCap = Math.max(350, Math.min(1200, Math.floor(avail * 0.32)));
     const memCap = Math.max(550, avail - jobCap);
     const jobText = cleanJobText((app.job && app.job.text) || '', jobCap);
     const mem = memoryInput(task, { jobText, analysis, cv: target === 'letter' ? app.cv : null, maxTokens: memCap, digest });
     return chatJson({
-      ...refinePrompt(app, mem, target, instruction, doc, { jobText }),
+      ...refinePrompt(app, mem, target, instruction, doc, { jobText, style }),
       signal: hooks.signal, onDelta: hooks.onDelta, onStatus: hooks.onStatus,
       temperature: 0.5, effort: 'medium', expectedOut: budget.expectedOut, task,
       validate: (o) => (target === 'cv' ? Array.isArray(o.experience) || Array.isArray(o.education) : o.paragraphs != null),
     });
   }, hooks);
-  snapshot(app, target === 'cv' ? 'Before CV change' : 'Before letter change');
+  snapshot(app, target === 'cv' ? tr('Before CV change') : tr('Before letter change'));
   if (target === 'cv') app.cv = normalizeCv(res, app);
   else app.letter = normalizeLetter(res, app);
   sanitizeDocs(app);
@@ -418,7 +453,7 @@ export async function refine(app, target, instruction, hooks = {}) {
 // ---------------------------------------------------------------------------------- interview preparation
 
 export const INTERVIEW_CATEGORIES = {
-  motivation: 'Motivation', role: 'The role', experience: 'Your experience', gap: 'Weak spot', practical: 'Practical', behavioural: 'Behaviour',
+  motivation: tr('Motivation'), role: tr('The role'), experience: tr('Your experience'), gap: tr('Weak spot'), practical: tr('Practical'), behavioural: tr('Behaviour'),
 };
 
 export function normalizeInterview(raw, ctx = {}) {
@@ -466,10 +501,10 @@ export async function prepareInterview(app, language, hooks = {}) {
   };
 
   const runSplit = async () => {
-    if (hooks.onStatus) hooks.onStatus('Preparing interview (part 1 of 2)');
+    if (hooks.onStatus) hooks.onStatus(tr('Preparing interview (part 1 of 2)'));
     const p1 = await runPart('part1');
     const seen = arr(p1.questions).map((q) => str(q && (typeof q === 'string' ? q : q.question))).filter(Boolean);
-    if (hooks.onStatus) hooks.onStatus('Preparing interview (part 2 of 2)');
+    if (hooks.onStatus) hooks.onStatus(tr('Preparing interview (part 2 of 2)'));
     const p2 = await runPart('part2', seen);
     return {
       pitch: arr(p1.pitch),
@@ -492,7 +527,7 @@ export async function prepareInterview(app, language, hooks = {}) {
   }
 
   const prep = normalizeInterview(res, { country: app.country, lang });
-  if (!prep.questions.length) throw new AiError('The AI returned no questions. Try again.', { kind: 'format' });
+  if (!prep.questions.length) throw new AiError(tr('The AI returned no questions. Try again.'), { kind: 'format' });
   prep.language = lang;
   prep.generatedAt = new Date().toISOString();
   app.interview = prep;
@@ -503,18 +538,18 @@ export async function prepareInterview(app, language, hooks = {}) {
 export function interviewText(app) {
   const p = app.interview;
   if (!p) return '';
-  const out = [`Interview preparation: ${app.title || 'Application'}${app.company ? ' at ' + app.company : ''}`, ''];
+  const out = [tr`Interview preparation: ${app.company ? tr`${app.title || tr('Application')} at ${app.company}` : app.title || tr('Application')}`, ''];
   const block = (title, items) => { if (items.length) out.push(title, ...items.map((t) => '- ' + t), ''); };
-  block('TELL ME ABOUT YOURSELF', p.pitch);
-  out.push('LIKELY QUESTIONS');
+  block(tr('TELL ME ABOUT YOURSELF'), p.pitch);
+  out.push(tr('LIKELY QUESTIONS'));
   p.questions.forEach((q, i) => {
     out.push(`${i + 1}. ${q.question}`);
-    if (q.why) out.push(`   Why they ask: ${q.why}`);
+    if (q.why) out.push(tr`   Why they ask: ${q.why}`);
     for (const pt of q.points) out.push('   - ' + pt);
   });
   out.push('');
-  block('QUESTIONS YOU CAN ASK', p.ask);
-  block('KEEP IN MIND', p.watch);
+  block(tr('QUESTIONS YOU CAN ASK'), p.ask);
+  block(tr('KEEP IN MIND'), p.watch);
   return out.join('\n').trim() + '\n';
 }
 
@@ -541,7 +576,7 @@ export async function tidyMemory(hooks = {}) {
   let n = 0;
   const gaps = [];
   for (let i = 0; i < batches.length; i++) {
-    if (batches.length > 1 && hooks.onStatus) hooks.onStatus(`Tidying notes (${i + 1} of ${batches.length})`);
+    if (batches.length > 1 && hooks.onStatus) hooks.onStatus(tr`Tidying notes (${i + 1} of ${batches.length})`);
     const res = await chatJson({
       ...tidyPrompt(batches[i]), signal: hooks.signal, onStatus: hooks.onStatus,
       temperature: 0.2, effort: 'low', expectedOut: 900, task: 'tidy',

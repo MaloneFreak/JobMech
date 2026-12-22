@@ -1,0 +1,221 @@
+{
+ "data": {
+  "data": [
+   {
+    "id": 101,
+    "companyId": 1,
+    "name": "Enfermeiro Assistencial UTI",
+    "description": "Responsabilidades e atribuiçõesRealizar curativos e cuidados na UTI;Registrar os indicadores em Excel;Requisitos e qualificaçõesEnsino superior completo em Enfermagem;Coren ativo.Informações adicionaisCarga horária: 36 horas semanais.",
+    "careerPageName": "Acme Brasil S.A.",
+    "type": "vacancy_type_effective",
+    "publishedDate": "{{ago:1}}",
+    "applicationDeadline": "{{in:12}}",
+    "city": "Belo Horizonte",
+    "state": "Minas Gerais",
+    "country": "Brasil",
+    "jobUrl": "https://exemplo.gupy.io/job/101",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": false,
+    "salary": {
+     "status": "disclosed",
+     "label": "Salário: R$ 4.079,61/mês"
+    }
+   },
+   {
+    "id": 102,
+    "companyId": 1,
+    "name": "Enfermeira do Trabalho",
+    "description": "Requisitos: Graduação em Enfermagem. Experiência mínima de 6 anos em saúde ocupacional.\nInglês fluente.\nDiferenciais\nEspanhol fluente",
+    "careerPageName": "Página de Carreira",
+    "type": "vacancy_type_effective",
+    "publishedDate": "{{ago:1}}",
+    "applicationDeadline": null,
+    "city": "Contagem",
+    "state": "Minas Gerais",
+    "country": "Brasil",
+    "jobUrl": "https://metalurgica-modelo.gupy.io/job/102",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": false,
+    "salary": {
+     "status": "not_disclosed",
+     "label": "Salário não informado"
+    }
+   },
+   {
+    "id": 103,
+    "companyId": 1,
+    "name": "Enfermeiro Hospitalar",
+    "description": "Realizar curativos. Ensino superior completo em Enfermagem.",
+    "careerPageName": "Hospital do Porto",
+    "type": "vacancy_type_effective",
+    "publishedDate": "{{ago:1}}",
+    "applicationDeadline": null,
+    "city": "Recife",
+    "state": "Pernambuco",
+    "country": "Brasil",
+    "jobUrl": "https://exemplo.gupy.io/job/103",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": false,
+    "salary": {
+     "status": "not_disclosed",
+     "label": "Salário não informado"
+    }
+   },
+   {
+    "id": 104,
+    "companyId": 1,
+    "name": "Banco de Talentos: Enfermeiro",
+    "description": "Cadastre seu currículo.",
+    "careerPageName": "Hospital Exemplo",
+    "type": "vacancy_type_talent_pool",
+    "publishedDate": "{{ago:1}}",
+    "applicationDeadline": null,
+    "city": "Belo Horizonte",
+    "state": "Minas Gerais",
+    "country": "Brasil",
+    "jobUrl": "https://exemplo.gupy.io/job/104",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": false,
+    "salary": {
+     "status": "not_disclosed",
+     "label": "Salário não informado"
+    }
+   },
+   {
+    "id": 105,
+    "companyId": 1,
+    "name": "Enfermeiro - Vaga exclusiva para PcD",
+    "description": "Realizar curativos.",
+    "careerPageName": "Hospital Exemplo",
+    "type": "vacancy_type_effective",
+    "publishedDate": "{{ago:1}}",
+    "applicationDeadline": null,
+    "city": "Belo Horizonte",
+    "state": "Minas Gerais",
+    "country": "Brasil",
+    "jobUrl": "https://exemplo.gupy.io/job/105",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": false,
+    "salary": {
+     "status": "not_disclosed",
+     "label": "Salário não informado"
+    }
+   },
+   {
+    "id": 106,
+    "companyId": 1,
+    "name": "Estágio Enfermeiro",
+    "description": "Cursando Enfermagem.",
+    "careerPageName": "Hospital Exemplo",
+    "type": "vacancy_type_internship",
+    "publishedDate": "{{ago:1}}",
+    "applicationDeadline": null,
+    "city": "Belo Horizonte",
+    "state": "Minas Gerais",
+    "country": "Brasil",
+    "jobUrl": "https://exemplo.gupy.io/job/106",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": false,
+    "salary": {
+     "status": "not_disclosed",
+     "label": "Salário não informado"
+    }
+   },
+   {
+    "id": 107,
+    "companyId": 1,
+    "name": "Analista de Marketing",
+    "description": "Redes sociais.",
+    "careerPageName": "Loja Modelo",
+    "type": "vacancy_type_effective",
+    "publishedDate": "{{ago:1}}",
+    "applicationDeadline": null,
+    "city": "Belo Horizonte",
+    "state": "Minas Gerais",
+    "country": "Brasil",
+    "jobUrl": "https://exemplo.gupy.io/job/107",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": false,
+    "salary": {
+     "status": "not_disclosed",
+     "label": "Salário não informado"
+    }
+   },
+   {
+    "id": 108,
+    "companyId": 1,
+    "name": "Enfermeiro para Vendas",
+    "description": "Vender planos de saúde.",
+    "careerPageName": "Convênio Modelo",
+    "type": "vacancy_type_effective",
+    "publishedDate": "{{ago:1}}",
+    "applicationDeadline": null,
+    "city": "Belo Horizonte",
+    "state": "Minas Gerais",
+    "country": "Brasil",
+    "jobUrl": "https://exemplo.gupy.io/job/108",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": false,
+    "salary": {
+     "status": "not_disclosed",
+     "label": "Salário não informado"
+    }
+   },
+   {
+    "id": 109,
+    "companyId": 1,
+    "name": "Enfermeiro Noturno",
+    "description": "Plantões.",
+    "careerPageName": "Hospital Antigo",
+    "type": "vacancy_type_effective",
+    "publishedDate": "{{ago:45}}",
+    "applicationDeadline": null,
+    "city": "Belo Horizonte",
+    "state": "Minas Gerais",
+    "country": "Brasil",
+    "jobUrl": "https://exemplo.gupy.io/job/109",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": false,
+    "salary": {
+     "status": "not_disclosed",
+     "label": "Salário não informado"
+    }
+   },
+   {
+    "id": 110,
+    "companyId": 1,
+    "name": "Enfermeiro Auditor",
+    "description": "<img src=x onerror=\"window.__radarHacked=1\">Auditoria de contas com Excel.",
+    "careerPageName": "Não deve aparecer",
+    "type": "vacancy_type_effective",
+    "publishedDate": "{{ago:1}}",
+    "applicationDeadline": null,
+    "city": "Belo Horizonte",
+    "state": "Minas Gerais",
+    "country": "Brasil",
+    "jobUrl": "https://exemplo.gupy.io/job/110",
+    "workplaceType": "on-site",
+    "disabilities": false,
+    "isConfidentialCareerPage": true,
+    "salary": {
+     "status": "not_disclosed",
+     "label": "Salário não informado"
+    }
+   }
+  ],
+  "pagination": {
+   "total": 10,
+   "limit": 100,
+   "offset": 0
+  }
+ }
+}

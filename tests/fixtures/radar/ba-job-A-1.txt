@@ -1,0 +1,4 @@
+{
+ "stellenangebotsBeschreibung": "Deine Aufgaben\n- Monatliche Berichte in Excel erstellen\n- Kostenstellen in SAP prüfen\n\nDein Profil\n- Eingeschrieben an einer Hochschule\n- Gute Deutschkenntnisse (mind. B1) in Wort und Schrift\n- 20 Stunden pro Woche\n\n Wir sind ein Handelsunternehmen mit Sitz in Hamburg und beschäftigen rund 200 Menschen an drei Standorten. Unser Team im Finanzbereich besteht aus acht Personen, die eng zusammenarbeiten und sich gegenseitig vertreten.",
+ "externeURL": "https://jobs.example.com/a1"
+}

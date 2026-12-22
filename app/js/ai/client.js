@@ -6,6 +6,7 @@ import { PROVIDERS, baseUrl, describeHttpError, hostOf } from './providers.js';
 import { estimateTokens } from './context.js';
 import { state } from '../store.js';
 import { sleep } from '../util.js';
+import { tr } from '../i18n.js';
 
 export class AiError extends Error {
   constructor(message, { status = 0, kind = 'error', tokenLimit = 0, requestedTokens = 0, truncated = false } = {}) {
@@ -30,11 +31,11 @@ export function activeConfig() {
 /** { ok, reason } - whether a generation can start right now. */
 export async function readiness() {
   const cfg = activeConfig();
-  if (!cfg.p) return { ok: false, reason: 'No AI engine is set up yet.' };
-  if (!cfg.model) return { ok: false, reason: `Choose a model for ${cfg.p.name}.` };
+  if (!cfg.p) return { ok: false, reason: tr('No AI engine is set up yet.') };
+  if (!cfg.model) return { ok: false, reason: tr`Choose a model for ${cfg.p.name}.` };
   if (cfg.p.key === true) {
     const info = await secrets.info(cfg.id);
-    if (!info.exists) return { ok: false, reason: `Add your ${cfg.p.name} API key.` };
+    if (!info.exists) return { ok: false, reason: tr`Add your ${cfg.p.name} API key.` };
   }
   return { ok: true, reason: '' };
 }
@@ -145,7 +146,7 @@ function recordRateHeaders(cfg, headers) {
 export function resetRateState() { rateState.clear(); }
 
 function abortError() {
-  const e = new Error('Cancelled');
+  const e = new Error(tr('Cancelled'));
   e.name = 'AbortError';
   return e;
 }
@@ -279,14 +280,14 @@ function makeParser(kind, sink) {
         else sink.thinking();
       } else if (j.type === 'content_block_start') sink.thinking();
       else if (j.type === 'message_delta' && j.delta && j.delta.stop_reason) sink.finish = j.delta.stop_reason;
-      else if (j.type === 'error' && j.error) sink.error = j.error.message || 'The provider reported an error.';
+      else if (j.type === 'error' && j.error) sink.error = j.error.message || tr('The provider reported an error.');
     });
   }
   if (kind === 'gemini') {
     return lineSplitter((line) => {
       const d = data(line); if (!d) return;
       let j; try { j = JSON.parse(d); } catch { return; }
-      if (j.error) { sink.error = j.error.message || 'The provider reported an error.'; return; }
+      if (j.error) { sink.error = j.error.message || tr('The provider reported an error.'); return; }
       if (j.promptFeedback && j.promptFeedback.blockReason) sink.finish = 'refusal';
       const c = j.candidates && j.candidates[0];
       if (!c) return;
@@ -300,7 +301,7 @@ function makeParser(kind, sink) {
   return lineSplitter((line) => {
     const d = data(line); if (!d || d === '[DONE]') return;
     let j; try { j = JSON.parse(d); } catch { return; }
-    if (j.error) { sink.error = (j.error.message || 'The provider reported an error.') + (j.error.metadata && j.error.metadata.raw ? ' ' + String(j.error.metadata.raw).slice(0, 160) : ''); return; }
+    if (j.error) { sink.error = (j.error.message || tr('The provider reported an error.')) + (j.error.metadata && j.error.metadata.raw ? ' ' + String(j.error.metadata.raw).slice(0, 160) : ''); return; }
     const c = j.choices && j.choices[0];
     if (!c) return;
     const dl = c.delta || c.message || {};
@@ -327,8 +328,8 @@ function bodyText(kind, raw) {
  */
 export async function chat(o) {
   const cfg = activeConfig();
-  if (!cfg.p) throw new AiError('No AI engine is set up yet. Open Settings to choose one.', { kind: 'setup' });
-  if (!cfg.model) throw new AiError(`Choose a model for ${cfg.p.name} in Settings.`, { kind: 'setup' });
+  if (!cfg.p) throw new AiError(tr('No AI engine is set up yet. Open Settings to choose one.'), { kind: 'setup' });
+  if (!cfg.model) throw new AiError(tr`Choose a model for ${cfg.p.name} in Settings.`, { kind: 'setup' });
 
   if (cfg.p.kind === 'mock') {
     const { mockReply } = await import('./mock.js');
@@ -338,7 +339,7 @@ export async function chat(o) {
   let hasKey = false;
   if (cfg.p.key) {
     hasKey = (await secrets.info(cfg.id)).exists;
-    if (!hasKey && cfg.p.key === true) throw new AiError(`Add your ${cfg.p.name} API key in Settings.`, { kind: 'setup' });
+    if (!hasKey && cfg.p.key === true) throw new AiError(tr`Add your ${cfg.p.name} API key in Settings.`, { kind: 'setup' });
     if (hasKey && cfg.id === 'custom') {
       // the key is bound to the host it was saved for; a changed address needs the key saved again
       const info = await secrets.info('custom');
@@ -412,16 +413,16 @@ export async function chat(o) {
       }
       throw new AiError(`${cfg.p.name}: ${sink.error}`);
     }
-    if (sink.finish === 'refusal') throw new AiError('The AI declined to write this request. Try rephrasing the job text or use another model.', { kind: 'refusal' });
+    if (sink.finish === 'refusal') throw new AiError(tr('The AI declined to write this request. Try rephrasing the job text or use another model.'), { kind: 'refusal' });
     text = text.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^[\s\S]*?<\/think>/i, '').trim();
     if (!text) {
       if (attempt < 1) continue;
-      throw new AiError(`${cfg.p.name} returned an empty answer. Try again or pick another model.`);
+      throw new AiError(tr`${cfg.p.name} returned an empty answer. Try again or pick another model.`);
     }
     if (o.onDelta) o.onDelta(text);
     return { text, model: cfg.model, truncated: sink.finish === 'max_tokens' };
   }
-  throw new AiError(`${cfg.p.name} did not answer after several attempts.`, { kind: 'rate' });
+  throw new AiError(tr`${cfg.p.name} did not answer after several attempts.`, { kind: 'rate' });
 }
 
 async function mockStream(full, o) {
@@ -487,11 +488,11 @@ export async function chatJson(o) {
     last = r;
     const obj = parseJsonLoose(r.text);
     if (obj && typeof obj === 'object' && !Array.isArray(obj) && (!o.validate || o.validate(obj))) return obj;
-    if (o.onStatus) o.onStatus('The answer was incomplete. Asking once more');
+    if (o.onStatus) o.onStatus(tr('The answer was incomplete. Asking once more'));
   }
   const truncated = !!(last && last.truncated);
-  const why = truncated ? ' The answer was cut off, which usually means the model has a small output limit.' : '';
-  throw new AiError('The AI answered in a format JobMech could not read.' + why + ' Try again, or choose a stronger model in Settings.', { kind: 'format', truncated });
+  const why = truncated ? tr(' The answer was cut off, which usually means the model has a small output limit.') : '';
+  throw new AiError(tr`The AI answered in a format JobMech could not read.${why} Try again, or choose a stronger model in Settings.`, { kind: 'format', truncated });
 }
 
 export async function ping() {

@@ -1,5 +1,5 @@
 // One backup file out, and data in again: from a backup, from another data folder, from a JobMech 1 folder.
-// This suite replaces the data several times and puts the original back at the end, so it runs last.
+// This suite replaces the data several times and puts the original back at the end, so it runs after the others that need it.
 T.run('12-backup-restore', async () => {
   const { ok, eq, throws, waitFor, $, byText, mod, dialogClick, sleep } = T;
   const store = await mod('store.js');
@@ -12,7 +12,7 @@ T.run('12-backup-restore', async () => {
   const zipNames = async (rel) => [...u.unzip(u.base64ToBytes(await host.store.readBinary(rel))).keys()];
   const snapshot = () => ({
     apps: store.state.apps.map((a) => a.id), name: store.state.profile.fullName, story: store.state.memory.story.length,
-    facts: store.state.memory.facts.length, gaps: store.state.memory.gaps.slice(), engine: store.state.settings.ai.provider, photo: store.state.photo.length,
+    sample: store.state.sample, facts: store.state.memory.facts.length, gaps: store.state.memory.gaps.slice(), engine: store.state.settings.ai.provider, photo: store.state.photo.length,
   });
 
   // ---- where the data lives
@@ -25,10 +25,11 @@ T.run('12-backup-restore', async () => {
 
   // ---- backup
   await host.secrets.set('keep-me', 'a-key-that-must-stay', 'api.example.com');
+  await store.saveSample('A few lines the user wrote.');
   const before = snapshot();
   const res = await host.data.exportBackup(out + '\\backup.zip');
   const names = await zipNames('dev-out/backup.zip');
-  ok('the backup holds settings, profile, memory, portrait and the applications', ['settings.json', 'profile.json', 'memory.md', 'photo.jpg', 'applications/index.json', `applications/${id}.json`].every((n) => names.includes(n)), names);
+  ok('the backup holds settings, profile, memory, writing sample, portrait and the applications', ['settings.json', 'profile.json', 'memory.md', 'writing-sample.md', 'photo.jpg', 'applications/index.json', `applications/${id}.json`].every((n) => names.includes(n)), names);
   ok('API keys, window position, browser profile, logs and test output stay out', !names.some((n) => /^(\.webview|logs|backups|dev-out)\//.test(n) || /secrets\.dat|window\.json|\.part$/.test(n)), names);
   eq('the file count is reported', res.files, names.length);
   ok('entry names use forward slashes', !names.some((n) => n.includes('\\')));
@@ -41,6 +42,7 @@ T.run('12-backup-restore', async () => {
   await store.saveProfile();
   store.state.memory.gaps.push('A gap added after the backup');
   await store.saveMemory();
+  await store.saveSample('');
   const restored = await host.data.importFrom(out + '\\backup.zip');
   await store.init();                                      // what the reload after a restore does
   eq('a restore brings everything back as it was', snapshot(), before);
@@ -86,6 +88,7 @@ T.run('12-backup-restore', async () => {
   await host.data.importFrom(out + '\\backup.zip');
   await store.init();
   eq('the original data is back for good', snapshot(), before);
+  await store.saveSample('');
   await host.secrets.remove('keep-me');
   await host.secrets.remove('groq');
   const safeties = (await host.store.list('backups')).map((f) => f.name);

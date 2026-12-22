@@ -1,0 +1,34 @@
+{
+ "data": [
+  {
+   "slug": "fin-1",
+   "title": "Working Student Finance & Controlling (all genders)",
+   "company_name": "Hafen Analytics GmbH",
+   "location": "Hamburg",
+   "remote": false,
+   "url": "https://www.arbeitnow.com/jobs/example/fin-1",
+   "created_at": {{unix:2}},
+   "description": "&lt;h2&gt;Your tasks&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Prepare financial reports in Excel&lt;/li&gt;&lt;li&gt;Help with audits&lt;/li&gt;&lt;/ul&gt;&lt;script&gt;window.__radarHacked=1&lt;/script&gt;&lt;img src=x onerror=&quot;window.__radarHacked=2&quot;&gt;&lt;p&gt;Fluent English is required. We are a small team in Hamburg that builds software for ports, and we work in English every day.&lt;/p&gt;"
+  },
+  {
+   "slug": "dup-1",
+   "title": "Werkstudent Controlling",
+   "company_name": "Nordlicht Handel",
+   "location": "Hamburg",
+   "remote": false,
+   "url": "https://www.arbeitnow.com/jobs/example/dup-1",
+   "created_at": {{unix:1}},
+   "description": "<p>Monatliche Berichte in Excel.</p>"
+  },
+  {
+   "slug": "old-1",
+   "title": "Working Student Controlling",
+   "company_name": "Vorjahr GmbH",
+   "location": "Hamburg",
+   "remote": false,
+   "url": "https://www.arbeitnow.com/jobs/example/old-1",
+   "created_at": {{unix:80}},
+   "description": "<p>Old</p>"
+  }
+ ]
+}

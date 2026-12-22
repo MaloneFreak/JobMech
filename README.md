@@ -5,12 +5,21 @@
 JobMech is a Windows desktop app. You paste a job posting; it compares the posting with your background,
 asks only what it still needs to know, and writes a CV and a cover letter the way employers in that
 country expect them: a tabular *Lebenslauf* with a DIN 5008 letter for Germany, a one-page resume on
-US Letter for the United States, and so on for 25 markets.
+US Letter for the United States, and so on for 25 markets. If you are still looking, its Radar searches
+job boards in Germany and Brazil for you and shows the ads that fit.
+
+The app itself speaks English and Brazilian Portuguese.
+
+*Em português: o JobMech abre no idioma do seu Windows. Para trocar, vá em Configurações, Aparência
+(Settings, Appearance).*
 
 ![The studio: CV and cover letter side by side, with the review panel](docs/studio.png)
 
 ## What it does
 
+- **Finds jobs that fit (Germany and Brazil).** Add your CV, say what you want and what you do not want, and the
+  Radar reads job boards and career pages, scores every ad and explains the score with the ad's own
+  words. One click turns an ad into an application. See [The Radar](#the-radar).
 - **Reads the posting first.** Requirements are matched against your material (met, partly, open) and
   you get a few specific questions. "I don't have this" is a valid answer: it is remembered as a gap,
   never claimed, and never asked again.
@@ -21,6 +30,9 @@ US Letter for the United States, and so on for 25 markets.
   anything that cannot be found is flagged for you to verify before sending.
 - **Sounds like a person.** A second editing pass removes stock phrases, and em and en dashes never
   survive into a document.
+- **Sounds like you.** Add a text you wrote yourself (*Memory, Writing style*: PDF, Word or pasted) and
+  CVs and letters follow your way of writing. Only the style is used: nothing in that text counts as a
+  fact about you, and wording copied from it is flagged.
 - **A studio, not a one-shot generator.** Click any text on the page to edit it, ask the AI for changes
   ("shorter", "put Power BI first"), switch colour, font and spacing, and go back to any earlier version.
 - **PDF and Word.** PDFs are printed from the very pages you see in the preview; `.docx` files are built
@@ -30,10 +42,49 @@ US Letter for the United States, and so on for 25 markets.
 - **Interview preparation.** Got invited? Open the application and JobMech predicts the questions this
   employer is likely to ask, with notes drawn from your own material for each one. Weak spots are
   named as such, and where your material has no answer yet it says so instead of making one up.
+- **English or Portuguese screens.** JobMech starts in the language of your Windows (English if it has
+  no translation) and you can change it on the first screen or under *Settings, Appearance*. Notes and
+  questions from the AI follow that choice; CVs and letters follow the posting.
 
 ![Step 2: how you match the posting, and the format for the job's country](docs/tailor.png)
 
 ![Interview preparation: likely questions, each with notes from the candidate's own material](docs/interview.png)
+
+## The Radar
+
+![The Radar: ads with score, reasons and quotes](docs/radar.png)
+
+The set-up takes three steps: your CV, what you are looking for, and a check of what JobMech understood.
+Your AI engine proposes other names for the same job, skills and languages; you correct them. Without an
+AI engine you fill in the same form by hand. It works for any profession.
+
+You choose the country, and each one has a search of its own; you can use both side by side. Within a
+country you look around one or more towns, for remote jobs, or anywhere, if you would move for the right
+job. Jobs near the towns you name then still rank higher.
+
+Each ad gets a score from 0 to 100 for job title, skills, place, kind of job and age, minus what speaks
+against it: a language you do not speak well enough, more years of experience, more hours, in Germany no
+help with a visa, in Brazil more education than you have. The
+score is calculated on your computer by fixed rules, so a search costs no AI requests. Every reason
+quotes the sentence it comes from, and the report says how many ads were left out and why.
+
+| Source | Country | Key | What it adds |
+| --- | --- | --- | --- |
+| Arbeitsagentur | Germany | none | The Federal Employment Agency, the largest job board in Germany |
+| Arbeitnow | Germany | none | Many ads in English |
+| [Gupy](https://candidatos.gupy.io/ia-para-pessoas-candidatas) | Brazil | none | The recruiting platform of thousands of employers, through the free server Gupy offers to candidates and their AI programs |
+| Company sites | both | none | Career pages of 66 employers in Germany and 45 in Brazil, mostly tech, plus those you follow (Greenhouse, Lever, Ashby, SmartRecruiters, Personio, Recruitee) |
+| Adzuna | both | free key | Ads collected from many other job boards. Recommended. Its ads come as excerpts, so open them to read the rest |
+| JSearch | both | free RapidAPI key | Google for Jobs; the free plan covers about six searches a day |
+
+While JobMech is open the Radar searches every three hours (you can switch this off); it does not run in
+the background. LinkedIn and Vagas.com.br are not sources, because their terms do not allow it.
+
+In Brazil the Radar tells CLT, PJ, internships, trainee programmes and apprenticeships apart, leaves out
+talent pools, and shows jobs reserved for people with disabilities (PcD) only if you ask for them.
+
+A further country needs an entry in `app\js\radar\countries.js`, a table of its towns, the words its ads
+use (`match.js`) and at least one job board (`sources.js`).
 
 ## Download and run
 
@@ -72,9 +123,13 @@ Model lists are fetched live from each provider, so nothing goes stale.
   for the provider host it was saved for. Keys are never part of a backup file; when you bring data
   over from another copy's folder on the same PC and Windows account, its keys come along.
 - The app's own pages are served from the local `app` folder. Network traffic is limited to the
-  requests to the AI engine you chose and, once a day, a question to GitHub for the number of the latest
+  requests to the AI engine you chose, the job sources you use in the Radar and, once a day, a question to GitHub for the number of the latest
   release (it can be switched off in Settings; nothing about you is sent, and nothing is downloaded or
-  installed by itself).
+  installed by itself). Job sources are asked for job titles, places, distances and kinds of job. Your
+  name, your CV and your skills are never sent to them.
+- The Radar keeps your searches in `radar.json` and the ads it found in `radar-jobs.json` (Germany) and
+  `radar-jobs-br.json` (Brazil). *Radar, More, Delete* removes them, and with the last search also the
+  keys of the job sources.
 - The page can read and write inside the data folder only. Saving a document anywhere else, or reading
   a backup, requires a folder or file you picked in a Windows dialog.
 
@@ -112,7 +167,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1
 ```
 
 The runner builds the program into a temporary folder, starts it on an empty throw-away data folder and
-drives the real window through the debugging port. More than 300 checks in twelve suites:
+drives the real window through the debugging port. More than 540 checks in sixteen suites:
 
 | Suite | What it covers |
 | --- | --- |
@@ -128,12 +183,23 @@ drives the real window through the debugging port. More than 300 checks in twelv
 | `10-interview` | Interview preparation: questions, notes, languages, what the AI is told |
 | `11-new-version` | The new-version note: comparison, once a day, links, failures, switch |
 | `12-backup-restore` | Backup file, restore, refused and hostile archives, another copy's folder |
+| `13-writing-style` | The writing sample: what is read from it, what the AI is told, what must not leak out of it |
+| `14-radar` | Reading and scoring ads, set-up, all sources, keys, closed ads, the whole country, from an ad to an application |
+| `15-radar-brazil` | Ads in Portuguese, Gupy, two countries side by side, taking over a search from before there were countries |
+| `16-portuguese` | The dictionary against the code, every screen in Portuguese, dates, messages, what the AI is told |
 
 Nothing is sent to the internet and no account is needed: the AI is either the built-in offline test
-engine or `tests\fake-ai.ps1`, a stand-in for a provider and for GitHub listening on 127.0.0.1. Your
-own data folder is never touched. All test data is fictional.
+engine or `tests\fake-ai.ps1`, a stand-in for a provider, for GitHub and for the job boards listening on
+127.0.0.1. Your own data folder is never touched. All test data is fictional.
 
 The same run happens on GitHub for every push (`.github\workflows\tests.yml`).
+
+## Adding a language
+
+The English text is written in the code itself, inside `tr()`. A language is one file in `app\js\i18n`
+with the English text as the key, like `pt.js`, plus one line in `UI_LANGUAGES` (`app\js\i18n.js`).
+A text without a translation is shown in English. `16-portuguese` compares the dictionary with the code
+and looks for leftover English on every screen; a new language deserves a suite like it.
 
 ## Releasing a new version
 
@@ -152,8 +218,10 @@ day. If the run fails, nothing is published.
 src\            native host (C#, WinForms + WebView2): window, storage, secrets, HTTP, PDF printing
 app\            the interface (plain ES modules, no build step, no dependencies to install)
   js\ai\        providers, the chat client, prompts and the writing pipeline
+  js\radar\     job search: countries, sources, places, scoring, the search itself
   js\docs\      page layout and rendering, Word export
-  js\views\     screens: composer, studio, applications, memory, settings, first-run guide
+  js\i18n\      the screens in other languages than English
+  js\views\     screens: radar, composer, studio, applications, memory, settings, first-run guide
   vendor\       pdf.js, used to read attached PDFs
 tests\          test runner, suites and fixtures
 .github\        test and release workflows
@@ -173,3 +241,10 @@ These components are bundled with JobMech and keep their own licenses:
 
 - [pdf.js](https://mozilla.github.io/pdf.js/) by Mozilla, Apache License 2.0 (`app\vendor\pdfjs\LICENSE`)
 - Microsoft Edge WebView2 SDK (`app\vendor\WebView2-LICENSE.txt`)
+
+The editing rules in `app\js\ai\prompts.js` and `app\js\humanizer.js` are adapted from
+[humanizer](https://github.com/blader/humanizer) 5.0.2 (MIT License).
+
+The German towns in `app\js\radar\towns-de.js` come from [Wikidata](https://www.wikidata.org) (CC0), the
+Brazilian ones in `towns-br.js` from [IBGE](https://servicodados.ibge.gov.br). Job ads belong to the boards
+and employers that publish them; ads marked "Jobs by Adzuna" are provided by [Adzuna](https://www.adzuna.de). JobMech is not affiliated with any of these services.

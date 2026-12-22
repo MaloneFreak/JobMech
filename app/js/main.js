@@ -7,10 +7,13 @@ import { activeConfig, readiness } from './ai/client.js';
 import { country } from './countries.js';
 import { relTime } from './util.js';
 import { checkForUpdate, available } from './update.js';
+import * as radar from './radar/engine.js';
+import { tr } from './i18n.js';
 
 const views = {
   compose: () => import('./views/compose.js'),
   studio: () => import('./views/studio.js'),
+  radar: () => import('./views/radar.js'),
   applications: () => import('./views/applications.js'),
   memory: () => import('./views/memory.js'),
   settings: () => import('./views/settings.js'),
@@ -54,7 +57,7 @@ export async function navigate(name, params = {}) {
   } catch (e) {
     console.error(e);
     hostApp.log('ERROR', `View ${name} failed: ${e && e.stack ? e.stack : e}`);
-    mount($view, h('div.empty', h('div.ico', ic('alert', 22)), h('div.h2', 'This screen could not be opened'), h('p.mt-8', String(e && e.message ? e.message : e))));
+    mount($view, h('div.empty', h('div.ico', ic('alert', 22)), h('div.h2', tr('This screen could not be opened')), h('p.mt-8', String(e && e.message ? e.message : e))));
   }
 }
 
@@ -83,35 +86,36 @@ function renderSide() {
   const list = state.apps.filter((a) => !q || (a.title + ' ' + a.company).toLowerCase().includes(q));
   const items = list.map((a) => {
     const st = statusOf(a.status);
-    return h('div.app-item' + (r.id === a.id ? '.on' : ''), { onclick: () => openApp(a.id), title: `${a.title}${a.company ? ' at ' + a.company : ''}` },
+    return h('div.app-item' + (r.id === a.id ? '.on' : ''), { onclick: () => openApp(a.id), title: a.company ? tr`${a.title} at ${a.company}` : a.title },
       h('span.dot' + (st.dot ? '.' + st.dot : '')),
       h('div.grow',
         h('div.t', a.title),
-        h('div.s', h('span.ellipsis', a.company || country(a.country).name), h('span.code-badge', a.country === 'XX' ? 'INT' : a.country))));
+        h('div.s', h('span.ellipsis', a.company || tr(country(a.country).name)), h('span.code-badge', a.country === 'XX' ? 'INT' : a.country))));
   });
 
-  const search = h('input.input.input-sm', { type: 'search', placeholder: 'Search', value: shell.query });
+  const search = h('input.input.input-sm', { type: 'search', placeholder: tr('Search'), value: shell.query });
   search.addEventListener('input', () => { shell.query = search.value; renderSide(); const el = $side.querySelector('input[type=search]'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
 
-  const aiLabel = cfg.p ? cfg.p.name : 'AI not set up';
-  const aiSub = cfg.p ? (cfg.model || 'no model chosen') : 'Click to choose an engine';
+  const aiLabel = cfg.p ? cfg.p.name : tr('AI not set up');
+  const aiSub = cfg.p ? (cfg.model || tr('no model chosen')) : tr('Click to choose an engine');
   const aiDot = shell.aiOk && shell.aiOk.ok ? 'ok' : 'warn';
   const up = available();
 
   mount($side,
     h('div.brand', h('img', { src: 'assets/icon-256.png', alt: '' }), h('div.txt', h('div.name', 'JobMech'), h('div.ver', 'v' + (state.info.version || '2')))),
-    h('div.side-pad', h('button.btn.btn-accent.btn-block.new-btn', { onclick: () => navigate('compose', { fresh: true }), title: 'New application' }, ic('plus', 16), h('span', 'New application'))),
+    h('div.side-pad', h('button.btn.btn-accent.btn-block.new-btn', { onclick: () => navigate('compose', { fresh: true }), title: tr('New application') }, ic('plus', 16), h('span', tr('New application')))),
     h('nav.nav',
-      navBtn('applications', 'list', 'Applications', state.apps.length || null),
-      navBtn('memory', 'database', 'Memory'),
-      navBtn('settings', 'sliders', 'Settings')),
-    h('div.side-label', h('span.eyebrow', 'Recent')),
+      navBtn('radar', 'target', 'Radar', radar.unseen() || null),
+      navBtn('applications', 'list', tr('Applications'), state.apps.length || null),
+      navBtn('memory', 'database', tr('Memory')),
+      navBtn('settings', 'sliders', tr('Settings'))),
+    h('div.side-label', h('span.eyebrow', tr('Recent'))),
     state.apps.length > 6 ? h('div.side-search', search) : null,
-    h('div.app-list', items.length ? items : h('div.empty-list', state.apps.length ? 'No match.' : 'Your applications will appear here.')),
+    h('div.app-list', items.length ? items : h('div.empty-list', state.apps.length ? tr('No match.') : tr('Your applications will appear here.'))),
     h('div.side-foot',
-      up ? h('button.update-chip', { onclick: () => hostApp.openExternal(up.url), title: `JobMech ${up.version} is available. Click to open the download page.` },
-        ic('download', 15), h('div.txt.grow', h('div.a.ellipsis', `Version ${up.version} is available`), h('div.b.ellipsis', 'Open the download page'))) : null,
-      h('button.ai-chip', { onclick: () => navigate('settings', { tab: 'ai' }), title: shell.aiOk && !shell.aiOk.ok ? shell.aiOk.reason : 'AI engine' },
+      up ? h('button.update-chip', { onclick: () => hostApp.openExternal(up.url), title: tr`JobMech ${up.version} is available. Click to open the download page.` },
+        ic('download', 15), h('div.txt.grow', h('div.a.ellipsis', tr`Version ${up.version} is available`), h('div.b.ellipsis', tr('Open the download page')))) : null,
+      h('button.ai-chip', { onclick: () => navigate('settings', { tab: 'ai' }), title: shell.aiOk && !shell.aiOk.ok ? shell.aiOk.reason : tr('AI engine') },
         h('span.dot.' + aiDot),
         h('div.txt.grow', h('div.a.ellipsis', aiLabel), h('div.b.ellipsis', aiSub)))));
 }
@@ -135,11 +139,13 @@ async function boot() {
     applyTheme();
     store.subscribe((what) => { if (what === 'apps' || what === 'settings') renderSide(); });
     window.addEventListener('focus', () => { store.reloadMemory().catch(() => {}); });
+    await radar.load().catch((e) => hostApp.log('ERROR', 'Radar: ' + (e && e.message ? e.message : e)));
+    radar.subscribe((what) => { if (what !== 'progress') renderSide(); });
     await refreshAi();
 
     if (state.migrated) {
       const m = state.migrated;
-      setTimeout(() => toast(`Welcome to JobMech 2. Your ${m.apps} application${m.apps === 1 ? '' : 's'}, memory${m.photo ? ', photo' : ''}${m.key ? ' and API key' : ''} were carried over.`, { ms: 9000 }), 600);
+      setTimeout(() => toast(tr`Welcome to JobMech 2. Your ${[m.apps === 1 ? tr`${m.apps} application` : tr`${m.apps} applications`, tr('memory'), m.photo ? tr('photo') : ''].filter(Boolean).join(', ')}${m.key ? tr(' and API key') : ''} were carried over.`, { ms: 9000 }), 600);
     }
 
     if (!state.settings.onboarded) {
@@ -152,12 +158,12 @@ async function boot() {
     await navigate('compose');
     window.__jobmechReady = true;
     // Quietly, at most once a day, and never in developer mode (the tests stay offline).
-    if (!state.info.dev) checkForUpdate().then(() => renderSide()).catch(() => {});
+    if (!state.info.dev) { checkForUpdate().then(() => renderSide()).catch(() => {}); radar.startAuto(); }
   } catch (e) {
     console.error(e);
     hostApp.log('FATAL', 'Boot failed: ' + (e && e.stack ? e.stack : e));
     const msg = document.getElementById('boot-msg');
-    if (msg) { msg.textContent = 'JobMech could not start: ' + (e && e.message ? e.message : e); msg.style.color = 'var(--bad)'; }
+    if (msg) { msg.textContent = tr('JobMech could not start: ') + (e && e.message ? e.message : e); msg.style.color = 'var(--bad)'; }
     window.__jobmechReady = 'error';
   }
 }

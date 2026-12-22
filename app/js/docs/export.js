@@ -7,6 +7,7 @@ import { state, saveApp, saveSettings } from '../store.js';
 import { docNames } from '../doclang.js';
 import { paper } from '../countries.js';
 import { fileSlug, bytesToBase64 } from '../util.js';
+import { tr } from '../i18n.js';
 
 function fileNames(app, ext) {
   const who = fileSlug(state.profile.fullName || 'Candidate', 40);
@@ -72,7 +73,7 @@ export async function exportDocs(app, { kind, format, dir = null }) {
 
   if (kind === 'both') {
     if (!folder) {
-      const r = await dialog.folder({ title: `Choose the folder for your CV and cover letter (${format.toUpperCase()})`, dir: startDir });
+      const r = await dialog.folder({ title: tr`Choose the folder for your CV and cover letter (${format.toUpperCase()})`, dir: startDir });
       if (r.cancelled) return null;
       folder = r.path;
     }
@@ -84,8 +85,8 @@ export async function exportDocs(app, { kind, format, dir = null }) {
     if (folder) path = folder + (folder.endsWith('\\') ? '' : '\\') + names[kind];
     else {
       const r = await dialog.save({
-        title: 'Save ' + (kind === 'cv' ? 'CV' : kind === 'letter' ? 'cover letter' : 'application'),
-        defaultName: names[kind], ext: format, filterName: format === 'pdf' ? 'PDF document' : 'Word document', dir: startDir,
+        title: kind === 'cv' ? tr('Save CV') : kind === 'letter' ? tr('Save cover letter') : tr('Save application'),
+        defaultName: names[kind], ext: format, filterName: format === 'pdf' ? tr('PDF document') : tr('Word document'), dir: startDir,
       });
       if (r.cancelled) return null;
       path = r.path;

@@ -1,0 +1,3 @@
+{
+ "stellenangebotsBeschreibung": "Deine Aufgaben\n- Eingangsrechnungen prüfen und buchen\n- Zahlungen vorbereiten\n\nDein Profil\n- Verhandlungssicheres Deutsch (C1) in Wort und Schrift\n- Sicherer Umgang mit Excel\n\n Wir sind ein Handelsunternehmen mit Sitz in Hamburg und beschäftigen rund 200 Menschen an drei Standorten. Unser Team im Finanzbereich besteht aus acht Personen, die eng zusammenarbeiten und sich gegenseitig vertreten."
+}

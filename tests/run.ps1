@@ -97,7 +97,28 @@ try {
   $data = "$work\data-fresh"
   $app = Start-App $data
   Cdp "window.__fakeAiPort = $($Port + 1)" | Out-Null
-  foreach ($f in Get-ChildItem "$here\suites\*.js" | Where-Object { $_.Name -notlike '09-*' } | Sort-Object Name) { Run-Suite $f.FullName }
+  foreach ($f in Get-ChildItem "$here\suites\*.js" | Where-Object { $_.Name -notmatch '^(09|16)-' } | Sort-Object Name) { Run-Suite $f.FullName }
+
+  # The language is settled while the page loads, so the last suite needs a page of its own. The switch is made on the
+  # screen, the way a user does it.
+  if (-not $Only -or '16-portuguese' -like "*$Only*") {
+    $switch = "(async()=>{const s=await import('/js/store.js'),m=await import('/js/main.js');s.state.settings.onboarded=true;document.querySelectorAll('.onb').forEach(x=>x.remove());await m.navigate('settings',{tab:'look'});for(let i=0;i<50&&!document.querySelector('.langs button');i++)await new Promise(r=>setTimeout(r,100));[...document.querySelectorAll('.langs button')].find(b=>b.textContent.trim()==='LANGUAGE').click();return 'ok'})()"
+    $ready = "(async()=>{for(let i=0;i<150&&!(window.__jobmechReady&&document.documentElement.lang==='LANGUAGE');i++)await new Promise(r=>setTimeout(r,100));window.__fakeAiPort=$($Port + 1);return document.documentElement.lang+'|'+document.querySelector('.nav').textContent.includes('WORD')})()"
+    $portuguese = 'Portugu' + [char]0xEA + 's (Brasil)'
+    Cdp $switch.Replace('LANGUAGE', $portuguese) | Out-Null
+    $state = Cdp $ready.Replace('LANGUAGE', 'pt-BR').Replace('WORD', 'Candidaturas')
+    Check 'choosing Portuguese in the settings changes the screens' ($state -eq 'pt-BR|true') $state
+    Run-Suite "$here\suites\16-portuguese.js"
+    Cdp $switch.Replace('LANGUAGE', 'English') | Out-Null
+    $state = Cdp $ready.Replace('LANGUAGE', 'en-GB').Replace('WORD', 'Applications')
+    Check 'and English brings them back' ($state -eq 'en-GB|true') $state
+
+    # Problems the program itself reports are written in src\*.cs and translated on the page.
+    $dictionary = [IO.File]::ReadAllText("$root\app\js\i18n\pt.js", [Text.Encoding]::UTF8)
+    $internal = 'Unknown host method|Missing storage path|Storage path is outside|Missing key name|Invalid address'
+    $unknown = @(Get-ChildItem "$root\src\*.cs" | ForEach-Object { [regex]::Matches([IO.File]::ReadAllText($_.FullName), 'new UserException\("((?:[^"\\]|\\.)*)"\)') } | ForEach-Object { $_.Groups[1].Value.Replace('\"', '"') } | Where-Object { $_ -notmatch $internal -and -not $dictionary.Contains("'" + $_.Replace("'", "\'") + "':") } | Select-Object -Unique)
+    Check 'every problem the program reports has a translation' ($unknown.Count -eq 0) ($unknown -join ' | ')
+  }
 
   if (-not $Only) {
     $second = Start-Process "$work\stage\JobMech\JobMech.exe" -ArgumentList "`"--data-dir=$data`"" -PassThru

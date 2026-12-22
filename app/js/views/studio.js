@@ -1,5 +1,5 @@
 // The studio: paged preview of both documents, inline editing, review, AI refinements, design and export.
-import { state, getApp, saveApp, removeApp, STATUSES, statusOf, memoryForAi } from '../store.js';
+import { state, getApp, saveApp, removeApp, STATUSES, statusOf, memoryForAi, activeSample } from '../store.js';
 import { h, ic, mount, clear, toast, menu, confirmDialog, segmented, switchEl, field, busy } from '../ui.js';
 import { renderDoc, markFlags, LAYOUT_SCALE } from '../docs/render.js';
 import { assess, sourcesFor, sanitize } from '../humanizer.js';
@@ -12,6 +12,7 @@ import { humanize, refine, prepareInterview, interviewText, INTERVIEW_CATEGORIES
 import { readiness } from '../ai/client.js';
 import { deepGet, deepSet, debounce, shortDate, isoDate, clone } from '../util.js';
 import { fs } from '../host.js';
+import { tr, locale } from '../i18n.js';
 
 const MM = 96 / 25.4;
 const SS = devicePixelRatio >= 1.5 ? 1 : 2;      // supersampling of the preview on low-density screens
@@ -71,11 +72,11 @@ export async function mount$(root, params, shell) {
     const cv = renderDoc(app, 'cv', { editable: true });
     const letter = renderDoc(app, 'letter', { editable: true });
     ui.layout = { cvPages: cv.count, letterPages: letter.count, cvFitted: cv.fitted, letterFitted: letter.fitted };
-    ui.quality = assess(app, sourcesFor(app, memoryForAi()), ui.layout);
+    ui.quality = assess(app, sourcesFor(app, memoryForAi(), state.sample), ui.layout);
     for (const p of [...cv.pages, ...letter.pages]) markFlags(p, ui.quality.flags);
     const names = docNames(app);
     const col = (label, res) => h('div.doc-col',
-      h('div.cap', h('span.eyebrow', label), h('span.tiny.muted', `${res.count} page${res.count > 1 ? 's' : ''}${res.fitted ? ' · fitted' : ''}`)),
+      h('div.cap', h('span.eyebrow', label), h('span.tiny.muted', (res.count > 1 ? tr`${res.count} pages` : tr`${res.count} page`) + (res.fitted ? tr(' · fitted') : ''))),
       res.pages.map((p) => h('div.sheet-wrap', h('div.ss', p))));
     clear(deskInner);
     if (ui.mode !== 'letter') deskInner.appendChild(col(names.cv, cv));
@@ -172,44 +173,44 @@ export async function mount$(root, params, shell) {
   function renderBar() {
     const ct = country(app.country);
     const st = statusOf(app.status);
-    const statusBtn = h('button.status-pill', { title: 'Change status' }, h('span.dot' + (st.dot ? '.' + st.dot : '')), st.label, ic('chevronDown', 12));
+    const statusBtn = h('button.status-pill', { title: tr('Change status') }, h('span.dot' + (st.dot ? '.' + st.dot : '')), st.label, ic('chevronDown', 12));
     statusBtn.addEventListener('click', () => menu(statusBtn, STATUSES.map((s) => ({
       label: s.label, icon: s.id === app.status ? 'check' : 'dots', onclick: () => setStatus(s.id),
     }))));
 
-    const dl = h('button.btn.btn-accent', ic('download', 16), 'Download', ic('chevronDown', 14));
+    const dl = h('button.btn.btn-accent', ic('download', 16), tr('Download'), ic('chevronDown', 14));
     dl.addEventListener('click', () => menu(dl, [
       { heading: 'PDF' },
-      { label: 'CV and cover letter (2 files)', icon: 'download', hint: 'PDF', onclick: () => doExport('both', 'pdf') },
-      { label: 'CV only', icon: 'fileText', hint: 'PDF', onclick: () => doExport('cv', 'pdf') },
-      { label: 'Cover letter only', icon: 'mail', hint: 'PDF', onclick: () => doExport('letter', 'pdf') },
-      { label: 'One combined file (letter + CV)', icon: 'layers', hint: 'PDF', onclick: () => doExport('combined', 'pdf') },
+      { label: tr('CV and cover letter (2 files)'), icon: 'download', hint: 'PDF', onclick: () => doExport('both', 'pdf') },
+      { label: tr('CV only'), icon: 'fileText', hint: 'PDF', onclick: () => doExport('cv', 'pdf') },
+      { label: tr('Cover letter only'), icon: 'mail', hint: 'PDF', onclick: () => doExport('letter', 'pdf') },
+      { label: tr('One combined file (letter + CV)'), icon: 'layers', hint: 'PDF', onclick: () => doExport('combined', 'pdf') },
       { separator: true },
       { heading: 'Word' },
-      { label: 'CV and cover letter (2 files)', icon: 'download', hint: 'DOCX', onclick: () => doExport('both', 'docx') },
-      { label: 'CV only', icon: 'fileText', hint: 'DOCX', onclick: () => doExport('cv', 'docx') },
-      { label: 'Cover letter only', icon: 'mail', hint: 'DOCX', onclick: () => doExport('letter', 'docx') },
+      { label: tr('CV and cover letter (2 files)'), icon: 'download', hint: 'DOCX', onclick: () => doExport('both', 'docx') },
+      { label: tr('CV only'), icon: 'fileText', hint: 'DOCX', onclick: () => doExport('cv', 'docx') },
+      { label: tr('Cover letter only'), icon: 'mail', hint: 'DOCX', onclick: () => doExport('letter', 'docx') },
     ], { align: 'right', width: 300 }));
 
-    const more = h('button.btn.btn-icon.btn-ghost', { title: 'More' }, ic('more', 18));
+    const more = h('button.btn.btn-icon.btn-ghost', { title: tr('More') }, ic('more', 18));
     more.addEventListener('click', () => menu(more, [
-      { label: 'Write both documents again', icon: 'refresh', onclick: regenerate },
-      { label: 'Change answers and design', icon: 'edit', onclick: () => shell.navigate('compose', { id: app.id }) },
+      { label: tr('Write both documents again'), icon: 'refresh', onclick: regenerate },
+      { label: tr('Change answers and design'), icon: 'edit', onclick: () => shell.navigate('compose', { id: app.id }) },
       { separator: true },
-      { label: 'Delete this application', icon: 'trash', danger: true, onclick: del },
+      { label: tr('Delete this application'), icon: 'trash', danger: true, onclick: del },
     ], { align: 'right' }));
 
     mount(bar,
-      h('button.btn.btn-icon.btn-ghost', { title: 'All applications', onclick: () => shell.navigate('applications') }, ic('arrowLeft', 18)),
+      h('button.btn.btn-icon.btn-ghost', { title: tr('All applications'), onclick: () => shell.navigate('applications') }, ic('arrowLeft', 18)),
       h('div.ttl.grow',
-        h('div.a', app.title || 'Application'),
-        h('div.b', h('span.ellipsis', app.company || ''), h('span.code-badge', ct.code === 'XX' ? 'INT' : ct.code), h('span', app.language === 'other' ? app.languageName : langName(app.language)))),
+        h('div.a', app.title || tr('Application')),
+        h('div.b', h('span.ellipsis', app.company || ''), h('span.code-badge', ct.code === 'XX' ? 'INT' : ct.code), h('span', app.language === 'other' ? app.languageName : tr(langName(app.language))))),
       statusBtn,
-      segmented([{ value: 'cv', label: 'CV' }, { value: 'letter', label: 'Letter' }, { value: 'both', label: 'Both', icon: 'columns' }], ui.mode, (v) => { ui.mode = v; refresh({ keepScroll: false }); }),
+      segmented([{ value: 'cv', label: tr('CV') }, { value: 'letter', label: tr('Letter') }, { value: 'both', label: tr('Both'), icon: 'columns' }], ui.mode, (v) => { ui.mode = v; refresh({ keepScroll: false }); }),
       h('div.seg',
-        h('button', { title: 'Zoom out', onclick: () => { ui.zoom = Math.max(0.3, (ui.z || 1) - 0.1); applyZoom(); } }, ic('zoomOut', 14)),
-        h('button' + (ui.zoom === 'fit' ? '.on' : ''), { title: 'Fit width', onclick: () => { ui.zoom = 'fit'; applyZoom(); renderBar(); } }, 'Fit'),
-        h('button', { title: 'Zoom in', onclick: () => { ui.zoom = Math.min(1.6, (ui.z || 1) + 0.1); applyZoom(); } }, ic('zoomIn', 14))),
+        h('button', { title: tr('Zoom out'), onclick: () => { ui.zoom = Math.max(0.3, (ui.z || 1) - 0.1); applyZoom(); } }, ic('zoomOut', 14)),
+        h('button' + (ui.zoom === 'fit' ? '.on' : ''), { title: tr('Fit width'), onclick: () => { ui.zoom = 'fit'; applyZoom(); renderBar(); } }, tr('Fit')),
+        h('button', { title: tr('Zoom in'), onclick: () => { ui.zoom = Math.min(1.6, (ui.z || 1) + 0.1); applyZoom(); } }, ic('zoomIn', 14))),
       dl, more);
   }
 
@@ -220,7 +221,7 @@ export async function mount$(root, params, shell) {
     renderBar();
     renderInspector();
     if (id === 'interview' && !app.interview) {
-      toast('An interview coming up? JobMech can prepare you for it.', { type: 'info', ms: 9000, action: { label: 'Prepare', fn: () => { ui.tab = 'interview'; renderInspector(); } } });
+      toast(tr('An interview coming up? JobMech can prepare you for it.'), { type: 'info', ms: 9000, action: { label: tr('Prepare'), fn: () => { ui.tab = 'interview'; renderInspector(); } } });
     }
   }
 
@@ -230,8 +231,8 @@ export async function mount$(root, params, shell) {
       const r = await exportDocs(app, { kind, format });
       if (!r) return;
       const first = r.files[0];
-      toast(r.files.length > 1 ? `Saved ${r.files.length} files to ${r.dirName}` : `Saved ${first.name}`, {
-        action: { label: 'Show in folder', fn: () => fs.reveal(first.path).catch(() => {}) }, ms: 7000,
+      toast(r.files.length > 1 ? tr`Saved ${r.files.length} files to ${r.dirName}` : tr`Saved ${first.name}`, {
+        action: { label: tr('Show in folder'), fn: () => fs.reveal(first.path).catch(() => {}) }, ms: 7000,
       });
       renderInspector();
     } catch (e) {
@@ -241,14 +242,14 @@ export async function mount$(root, params, shell) {
 
   async function regenerate() {
     const ready = await readiness();
-    if (!ready.ok) { toast(ready.reason + ' Open Settings.', { type: 'bad', action: { label: 'Settings', fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
-    const ok = await confirmDialog('Write both documents again?', 'The AI will write a new CV and cover letter from your memory and answers. Your manual edits to the current version will be replaced. The current version stays in History.', { ok: 'Write again' });
+    if (!ready.ok) { toast(ready.reason + tr(' Open Settings.'), { type: 'bad', action: { label: tr('Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
+    const ok = await confirmDialog(tr('Write both documents again?'), tr('The AI will write a new CV and cover letter from your memory and answers. Your manual edits to the current version will be replaced. The current version stays in History.'), { ok: tr('Write again') });
     if (!ok) return;
-    if (await runGeneration(app)) { toast('Both documents were rewritten.'); refresh({ keepScroll: false }); renderBar(); }
+    if (await runGeneration(app)) { toast(tr('Both documents were rewritten.')); refresh({ keepScroll: false }); renderBar(); }
   }
 
   async function del() {
-    const ok = await confirmDialog('Delete this application?', `"${app.title}" and its documents will be removed from JobMech. Files you already saved elsewhere stay where they are.`, { ok: 'Delete', danger: true });
+    const ok = await confirmDialog(tr('Delete this application?'), tr`"${app.title}" and its documents will be removed from JobMech. Files you already saved elsewhere stay where they are.`, { ok: tr('Delete'), danger: true });
     if (!ok) return;
     await removeApp(app.id);
     shell.navigate('applications');
@@ -259,7 +260,7 @@ export async function mount$(root, params, shell) {
     const q = ui.quality || { checks: [], flags: [], coverage: [], stats: {} };
     const todo = q.flags.length;
     const tab = (id, label, n) => h('button' + (ui.tab === id ? '.on' : ''), { onclick: () => { ui.tab = id; renderInspector(); } }, label, n ? h('span.n.warn', String(n)) : null);
-    mount(tabsEl, tab('review', 'Review', todo), tab('refine', 'Refine'), tab('design', 'Design'), tab('job', 'Job'), tab('interview', 'Interview'));
+    mount(tabsEl, tab('review', tr('Review'), todo), tab('refine', tr('Refine')), tab('design', tr('Design')), tab('job', tr('Job')), tab('interview', tr('Interview')));
     clear(body);
     if (ui.tab === 'review') reviewTab(q);
     else if (ui.tab === 'refine') refineTab();
@@ -272,21 +273,21 @@ export async function mount$(root, params, shell) {
   function interviewTab() {
     const prep = app.interview;
     const chosen = prep ? prep.language : app.language;
-    const langSel = h('select.select.select-sm', [...LANGS.map((l) => h('option', { value: l.code, selected: l.code === chosen }, l.name)),
-      app.language === 'other' ? h('option', { value: 'other', selected: chosen === 'other' }, app.languageName || 'Other') : null]);
+    const langSel = h('select.select.select-sm', [...LANGS.map((l) => h('option', { value: l.code, selected: l.code === chosen }, tr(l.name))),
+      app.language === 'other' ? h('option', { value: 'other', selected: chosen === 'other' }, app.languageName || tr('Other')) : null]);
     const status = h('div.tiny.muted', { style: { minHeight: '16px' } });
-    const go = h('button.btn' + (prep ? '' : '.btn-primary'), ic(prep ? 'refresh' : 'sparkles', 15), prep ? 'Prepare again' : 'Prepare me for the interview');
+    const go = h('button.btn' + (prep ? '' : '.btn-primary'), ic(prep ? 'refresh' : 'sparkles', 15), prep ? tr('Prepare again') : tr('Prepare me for the interview'));
     go.addEventListener('click', async () => {
       const ready = await readiness();
       if (!ready.ok) { toast(ready.reason, { type: 'bad' }); return; }
-      busy(go, true, ' Preparing');
+      busy(go, true, tr(' Preparing'));
       try {
         await prepareInterview(app, langSel.value, {
-          onStatus: (m) => { status.textContent = m === 'thinking' ? 'The model is thinking' : m; },
-          onDelta: (t) => { status.textContent = 'Writing · ' + Math.round(t.length / 6) + ' words'; },
+          onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; },
+          onDelta: (t) => { status.textContent = tr`Writing · ${Math.round(t.length / 6)} words`; },
         });
         await saveApp(app);
-        toast('Your interview preparation is ready.');
+        toast(tr('Your interview preparation is ready.'));
         renderInspector();
       } catch (e) {
         toast(e.message || String(e), { type: 'bad' });
@@ -297,71 +298,71 @@ export async function mount$(root, params, shell) {
 
     if (!prep) {
       body.appendChild(h('div.col.gap-12',
-        h('div.h3', 'Invited to an interview?'),
-        h('div.small.soft', { style: { lineHeight: '1.5' } }, 'JobMech predicts the questions this employer is likely to ask and shows which of your real experiences answer each one. Where your material has no answer yet, it says so, so you can think it through beforehand. Nothing is invented.'),
-        field('Language of the preparation', langSel, 'Usually the language the interview will be held in.'),
+        h('div.h3', tr('Invited to an interview?')),
+        h('div.small.soft', { style: { lineHeight: '1.5' } }, tr('JobMech predicts the questions this employer is likely to ask and shows which of your real experiences answer each one. Where your material has no answer yet, it says so, so you can think it through beforehand. Nothing is invented.')),
+        field(tr('Language of the preparation'), langSel, tr('Usually the language the interview will be held in.')),
         h('div.row', go, status)));
       return;
     }
 
     const notes = (items) => h('ul.prep-list', items.map((t) => h('li', t)));
-    const copy = h('button.btn.btn-sm', ic('fileText', 14), 'Copy all');
+    const copy = h('button.btn.btn-sm', ic('fileText', 14), tr('Copy all'));
     copy.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(interviewText(app)); toast('Copied. Paste it into your notes or a document.'); }
-      catch { toast('Copying was not possible. Select the text here instead.', { type: 'bad' }); }
+      try { await navigator.clipboard.writeText(interviewText(app)); toast(tr('Copied. Paste it into your notes or a document.')); }
+      catch { toast(tr('Copying was not possible. Select the text here instead.'), { type: 'bad' }); }
     });
-    body.appendChild(h('div.row.between', h('span.tiny.muted', `Prepared ${shortDate(prep.generatedAt)} · ${prep.language === 'other' ? (app.languageName || 'Other') : langName(prep.language)}`), copy));
-    if (prep.pitch.length) body.appendChild(h('div', h('div.eyebrow.mb-8', 'Tell me about yourself'), h('div.prep-q', notes(prep.pitch))));
-    body.appendChild(h('div', h('div.row.between.mb-8', h('span.eyebrow', 'Likely questions'), h('span.tiny.muted', `${prep.questions.length} questions`)),
+    body.appendChild(h('div.row.between', h('span.tiny.muted', tr`Prepared ${shortDate(prep.generatedAt)} · ${prep.language === 'other' ? (app.languageName || tr('Other')) : tr(langName(prep.language))}`), copy));
+    if (prep.pitch.length) body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Tell me about yourself')), h('div.prep-q', notes(prep.pitch))));
+    body.appendChild(h('div', h('div.row.between.mb-8', h('span.eyebrow', tr('Likely questions')), h('span.tiny.muted', tr`${prep.questions.length} questions`)),
       h('div.col.gap-8', prep.questions.map((q, i) => h('div.prep-q' + (q.category === 'gap' ? '.gap' : ''),
-        h('div.row.between', h('span.num', 'Q' + (i + 1)), h('span.chip' + (q.category === 'gap' ? '.chip-warn' : ''), INTERVIEW_CATEGORIES[q.category] || 'Question')),
+        h('div.row.between', h('span.num', 'Q' + (i + 1)), h('span.chip' + (q.category === 'gap' ? '.chip-warn' : ''), INTERVIEW_CATEGORIES[q.category] || tr('Question'))),
         h('div.t.selectable', q.question),
         q.why ? h('div.w', q.why) : null,
         q.points.length ? notes(q.points) : null)))));
-    if (prep.ask.length) body.appendChild(h('div', h('div.eyebrow.mb-8', 'Questions you can ask'), h('div.prep-q', notes(prep.ask))));
-    if (prep.watch.length) body.appendChild(h('div', h('div.eyebrow.mb-8', 'Keep in mind'), h('div.prep-q', notes(prep.watch))));
+    if (prep.ask.length) body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Questions you can ask')), h('div.prep-q', notes(prep.ask))));
+    if (prep.watch.length) body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Keep in mind')), h('div.prep-q', notes(prep.watch))));
     body.appendChild(h('div.col.gap-8',
-      h('div.tiny.muted', 'The notes come from your own material. They are prompts to speak from, not answers to learn by heart.'),
+      h('div.tiny.muted', tr('The notes come from your own material. They are prompts to speak from, not answers to learn by heart.')),
       h('div.row', h('div', { style: { width: '150px' } }, langSel), go), status));
   }
 
   function reviewTab(q) {
     if (app.legacy) {
-      body.appendChild(h('div.notice.info', ic('info', 16), h('div', h('b', 'Made with JobMech 1. '), 'It is shown in the new layout, but the text is the old one. Write it again to get the new country-specific writing and fact check.',
-        h('div.mt-8', h('button.btn.btn-sm.btn-primary', { onclick: regenerate }, ic('refresh', 14), 'Write again')))));
+      body.appendChild(h('div.notice.info', ic('info', 16), h('div', h('b', tr('Made with JobMech 1. ')), tr('It is shown in the new layout, but the text is the old one. Write it again to get the new country-specific writing and fact check.'),
+        h('div.mt-8', h('button.btn.btn-sm.btn-primary', { onclick: regenerate }, ic('refresh', 14), tr('Write again'))))));
     }
     const icon = { ok: 'check', warn: 'alert', bad: 'x' };
     body.appendChild(h('div.col.gap-12', q.checks.map((c) => h('div.qrow.' + c.level, h('div.st', ic(icon[c.level], 11)), h('div', h('div', { style: { fontWeight: 600 } }, c.title), h('div.d', c.detail))))));
 
     if (q.flags.length) {
-      body.appendChild(h('div', h('div.eyebrow.mb-8', 'Check these before sending'),
-        h('div.col', q.flags.slice(0, 14).map((f) => h('div.issue', { onclick: () => reveal(f) }, h('div.w', f.message), h('div.x', f.path && f.path.startsWith('letter') ? 'In the cover letter. Click to show.' : 'In the CV. Click to show.'))))));
+      body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Check these before sending')),
+        h('div.col', q.flags.slice(0, 14).map((f) => h('div.issue', { onclick: () => reveal(f) }, h('div.w', f.message), h('div.x', f.path && f.path.startsWith('letter') ? tr('In the cover letter. Click to show.') : tr('In the CV. Click to show.')))))));
     }
 
     if ((app.editNotes || []).length) {
-      body.appendChild(h('div', h('div.eyebrow.mb-8', 'What the editor changed'),
+      body.appendChild(h('div', h('div.eyebrow.mb-8', tr('What the editor changed')),
         h('div.col.gap-4', app.editNotes.map((n) => h('div.small.soft', { style: { lineHeight: '1.45' } }, '· ' + n)))));
     }
 
     if (q.coverage.length) {
-      body.appendChild(h('div', h('div.row.between.mb-8', h('span.eyebrow', 'Posting keywords'), h('span.tiny.muted', `${q.stats.keywordHits} of ${q.stats.keywordTotal} used`)),
-        h('div.kw', q.coverage.map((c) => h('span.' + (c.hit ? 'hit' : 'miss'), { title: c.hit ? 'Appears in your documents' : 'Not used. Only add it if it is true for you.' }, c.k))),
-        h('div.tiny.muted.mt-8', 'Dashed keywords are not in your documents. That is fine when you do not have that skill.')));
+      body.appendChild(h('div', h('div.row.between.mb-8', h('span.eyebrow', tr('Posting keywords')), h('span.tiny.muted', tr`${q.stats.keywordHits} of ${q.stats.keywordTotal} used`)),
+        h('div.kw', q.coverage.map((c) => h('span.' + (c.hit ? 'hit' : 'miss'), { title: c.hit ? tr('Appears in your documents') : tr('Not used. Only add it if it is true for you.') }, c.k))),
+        h('div.tiny.muted.mt-8', tr('Dashed keywords are not in your documents. That is fine when you do not have that skill.'))));
     }
 
-    const hum = h('button.btn.btn-sm', ic('wand', 14), 'Humanize again');
+    const hum = h('button.btn.btn-sm', ic('wand', 14), tr('Humanize again'));
     const humStatus = h('span.tiny.muted');
     hum.addEventListener('click', async () => {
       const ready = await readiness();
       if (!ready.ok) { toast(ready.reason, { type: 'bad' }); return; }
-      busy(hum, true, ' Editing');
+      busy(hum, true, tr(' Editing'));
       humStatus.textContent = '';
       try {
         const before = { cv: clone(app.cv), letter: clone(app.letter) };
-        const n = await humanize(app, { onStatus: (m) => { humStatus.textContent = m === 'thinking' ? 'Thinking' : m; } });
-        if (n) { app.history = app.history || []; app.history.unshift({ at: new Date().toISOString(), label: 'Before humanizing', ...before }); app.history = app.history.slice(0, 8); }
+        const n = await humanize(app, { onStatus: (m) => { humStatus.textContent = m === 'thinking' ? tr('Thinking') : m; } });
+        if (n) { app.history = app.history || []; app.history.unshift({ at: new Date().toISOString(), label: tr('Before humanizing'), ...before }); app.history = app.history.slice(0, 8); }
         await saveApp(app);
-        toast(n ? `The editor changed ${n} passage${n > 1 ? 's' : ''}.` : 'The editor found nothing to change.');
+        toast(n ? (n > 1 ? tr`The editor changed ${n} passages.` : tr`The editor changed ${n} passage.`) : tr('The editor found nothing to change.'));
         refresh();
       } catch (e) { toast(e.message, { type: 'bad' }); busy(hum, false); humStatus.textContent = ''; }
     });
@@ -369,34 +370,36 @@ export async function mount$(root, params, shell) {
     const mem = h('div.card.card-pad');
     const pend = app.pending || {};
     const hasNew = (pend.facts || []).length || (pend.gaps || []).length || (app.answers || []).some((a) => a.state !== 'skipped' && (a.a || a.state === 'none'));
-    if (app.memorySaved) mount(mem, h('div.row', h('span.dot.ok'), h('span.small', 'Your answers for this job are saved in memory.')));
+    if (app.memorySaved) mount(mem, h('div.row', h('span.dot.ok'), h('span.small', tr('Your answers for this job are saved in memory.'))));
     else if (hasNew) {
-      const b = h('button.btn.btn-sm', ic('save', 14), 'Save to memory');
-      b.addEventListener('click', async () => { busy(b, true); const r = await commitMemory(app); toast(`Saved to memory: ${r.facts} fact${r.facts === 1 ? '' : 's'}${r.gaps ? ', ' + r.gaps + ' gap' + (r.gaps === 1 ? '' : 's') : ''}.`); renderInspector(); });
-      mount(mem, h('div.small.soft.mb-8', 'What you answered for this job is not in memory yet.'), b);
-    } else mount(mem, h('div.small.muted', 'Nothing new to save to memory for this job.'));
+      const b = h('button.btn.btn-sm', ic('save', 14), tr('Save to memory'));
+      b.addEventListener('click', async () => { busy(b, true); const r = await commitMemory(app); toast(tr`Saved to memory: ${[r.facts === 1 ? tr`${r.facts} fact` : tr`${r.facts} facts`, !r.gaps ? '' : r.gaps === 1 ? tr`${r.gaps} gap` : tr`${r.gaps} gaps`].filter(Boolean).join(', ')}.`); renderInspector(); });
+      mount(mem, h('div.small.soft.mb-8', tr('What you answered for this job is not in memory yet.')), b);
+    } else mount(mem, h('div.small.muted', tr('Nothing new to save to memory for this job.')));
 
-    body.appendChild(h('div.row.wrap', hum, humStatus));
+    const toStyle = (label) => h('button.linklike', { onclick: () => shell.navigate('memory', { tab: 'style' }) }, label);
+    body.appendChild(h('div.col.gap-4', h('div.row.wrap', hum, humStatus),
+      h('div.tiny.muted', activeSample() ? [tr('Follows '), toStyle(tr('your writing sample')), '.'] : [tr('Want it to sound more like you? '), toStyle(tr('Add a text you wrote')), '.'])));
     body.appendChild(mem);
   }
 
   function refineTab() {
     let target = ui.mode === 'letter' ? 'letter' : 'cv';
-    const ta = h('textarea.textarea', { rows: 4, placeholder: 'Tell the AI what to change. For example: shorten the letter to three paragraphs, or put the Power BI work first.' });
+    const ta = h('textarea.textarea', { rows: 4, placeholder: tr('Tell the AI what to change. For example: shorten the letter to three paragraphs, or put the Power BI work first.') });
     const status = h('div.tiny.muted', { style: { minHeight: '16px' } });
-    const go = h('button.btn.btn-primary', ic('sparkles', 15), 'Apply change');
+    const go = h('button.btn.btn-primary', ic('sparkles', 15), tr('Apply change'));
     const run = async (text) => {
       const instruction = (text || ta.value).trim();
       if (!instruction) { ta.focus(); return; }
       const ready = await readiness();
       if (!ready.ok) { toast(ready.reason, { type: 'bad' }); return; }
-      busy(go, true, ' Working');
+      busy(go, true, tr(' Working'));
       const ctrl = new AbortController();
       try {
-        const note = await refine(app, target, instruction, { signal: ctrl.signal, onStatus: (m) => { status.textContent = m === 'thinking' ? 'Thinking' : m; }, onDelta: () => { status.textContent = 'Rewriting'; } });
+        const note = await refine(app, target, instruction, { signal: ctrl.signal, onStatus: (m) => { status.textContent = m === 'thinking' ? tr('Thinking') : m; }, onDelta: () => { status.textContent = tr('Rewriting'); } });
         await saveApp(app);
         ui.mode = ui.mode === 'both' ? 'both' : target;
-        toast(note || 'Change applied.');
+        toast(note || tr('Change applied.'));
         ta.value = '';
         renderBar();
         refresh();
@@ -408,33 +411,33 @@ export async function mount$(root, params, shell) {
     };
     go.addEventListener('click', () => run());
     const quick = target === 'letter'
-      ? ['Make it shorter', 'More formal', 'More direct', 'Stronger opening', 'Mention my availability']
-      : ['Tighten the bullets', 'Shorten to one page', 'Put the most relevant job first', 'Make the profile more concrete'];
-    const seg = segmented([{ value: 'cv', label: 'CV' }, { value: 'letter', label: 'Cover letter' }], target, (v) => { target = v; ui.mode = ui.mode === 'both' ? 'both' : v; renderBar(); refresh({ keepScroll: false }); ui.tab = 'refine'; renderInspector(); });
+      ? [tr('Make it shorter'), tr('More formal'), tr('More direct'), tr('Stronger opening'), tr('Mention my availability')]
+      : [tr('Tighten the bullets'), tr('Shorten to one page'), tr('Put the most relevant job first'), tr('Make the profile more concrete')];
+    const seg = segmented([{ value: 'cv', label: tr('CV') }, { value: 'letter', label: tr('Cover letter') }], target, (v) => { target = v; ui.mode = ui.mode === 'both' ? 'both' : v; renderBar(); refresh({ keepScroll: false }); ui.tab = 'refine'; renderInspector(); });
     body.appendChild(h('div.col.gap-12',
-      h('div.row.between', h('span.eyebrow', 'Change with AI'), seg),
+      h('div.row.between', h('span.eyebrow', tr('Change with AI')), seg),
       ta,
       h('div.quick', quick.map((qk) => h('button', { onclick: () => run(qk) }, qk))),
       h('div.row', go, status),
-      h('div.tiny.muted', 'The AI keeps to your material: it will not add experience you do not have. You can also click any text on the page and type.')));
+      h('div.tiny.muted', tr('The AI keeps to your material: it will not add experience you do not have. You can also click any text on the page and type.'))));
 
     const hist = app.history || [];
     if (hist.length) {
-      body.appendChild(h('div', h('div.eyebrow.mb-8', 'History'),
+      body.appendChild(h('div', h('div.eyebrow.mb-8', tr('History')),
         h('div.col', hist.map((v, i) => h('div.issue', {
           onclick: async () => {
-            const ok = await confirmDialog('Restore this version?', `Both documents go back to the state "${v.label}" (${shortDate(v.at)}). The current version is kept in History.`, { ok: 'Restore' });
+            const ok = await confirmDialog(tr('Restore this version?'), tr`Both documents go back to the state "${v.label}" (${shortDate(v.at)}). The current version is kept in History.`, { ok: tr('Restore') });
             if (!ok) return;
-            const cur = { at: new Date().toISOString(), label: 'Before restoring', cv: clone(app.cv), letter: clone(app.letter) };
+            const cur = { at: new Date().toISOString(), label: tr('Before restoring'), cv: clone(app.cv), letter: clone(app.letter) };
             if (v.cv) app.cv = clone(v.cv);
             if (v.letter) app.letter = clone(v.letter);
             app.history.splice(i, 1);
             app.history.unshift(cur);
             await saveApp(app);
             refresh();
-            toast('Version restored.');
+            toast(tr('Version restored.'));
           },
-        }, h('div.w', v.label), h('div.x', new Date(v.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })))))));
+        }, h('div.w', v.label), h('div.x', new Date(v.at).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' })))))));
     }
   }
 
@@ -450,41 +453,41 @@ export async function mount$(root, params, shell) {
       h('div.s', { style: { fontFamily: f.headCss || f.css } }, 'Ag ', h('span', { style: { fontFamily: f.css, fontSize: '13px' } }, f.name)),
       h('div.n', f.note))));
 
-    const photoNote = !state.photo ? 'Add a portrait in Memory to use it here.' : PHOTO_TEXT[ct.photo] + (ct.photo === 'omit' && d.photo ? '. Recruiters there may discard CVs with photos.' : '.');
-    const photoSw = switchEl(d.photo && !!state.photo, (v) => set('photo', v), 'Photo on the CV');
+    const photoNote = !state.photo ? tr('Add a portrait in Memory to use it here.') : tr(PHOTO_TEXT[ct.photo]) + (ct.photo === 'omit' && d.photo ? tr('. Recruiters there may discard CVs with photos.') : '.');
+    const photoSw = switchEl(d.photo && !!state.photo, (v) => set('photo', v), tr('Photo on the CV'));
     if (!state.photo) photoSw.querySelector('input').disabled = true;
 
-    const countrySel = h('select.select', COUNTRIES.map((x) => h('option', { value: x.code, selected: x.code === app.country }, x.name)));
+    const countrySel = h('select.select', COUNTRIES.map((x) => h('option', { value: x.code, selected: x.code === app.country }, tr(x.name))));
     countrySel.addEventListener('change', () => {
       app.country = countrySel.value;
       const nc = country(app.country);
       d.photo = !!state.photo && nc.photo === 'expected';
       saveApp(app); renderBar(); refresh({ keepScroll: false });
     });
-    const langSel = h('select.select', [...LANGS.map((l) => h('option', { value: l.code, selected: l.code === app.language }, l.name)),
-      app.language === 'other' ? h('option', { value: 'other', selected: true }, app.languageName || 'Other') : null]);
+    const langSel = h('select.select', [...LANGS.map((l) => h('option', { value: l.code, selected: l.code === app.language }, tr(l.name))),
+      app.language === 'other' ? h('option', { value: 'other', selected: true }, app.languageName || tr('Other')) : null]);
     langSel.addEventListener('change', () => {
       app.language = langSel.value;
       saveApp(app); renderBar(); refresh();
-      toast('Headings switched. To translate the text itself, write the documents again.', { type: 'info', action: { label: 'Write again', fn: regenerate } });
+      toast(tr('Headings switched. To translate the text itself, write the documents again.'), { type: 'info', action: { label: tr('Write again'), fn: regenerate } });
     });
     const dateIn = h('input.input', { type: 'date', value: app.letterDate || isoDate() });
     dateIn.addEventListener('change', () => { app.letterDate = dateIn.value || isoDate(); saveApp(app); refresh(); });
 
     body.appendChild(h('div.col.gap-16',
-      h('div', h('div.eyebrow.mb-8', 'Format'),
+      h('div', h('div.eyebrow.mb-8', tr('Format')),
         h('div.card.card-pad',
-          h('div.row.between.mb-8', h('span.h3', family(app.country).label), h('span.chip', paper(app.country).label)),
-          ct.rules.map((r) => h('div.std', ic('check', 14), h('span', r))),
-          h('div.grid-2.mt-12', field('Job country', countrySel), field('Document language', langSel)))),
-      h('div', h('div.eyebrow.mb-8', 'Colour'), pal),
-      h('div', h('div.eyebrow.mb-8', 'Font'), fnt),
-      h('div', h('div.eyebrow.mb-8', 'Spacing'),
+          h('div.row.between.mb-8', h('span.h3', tr(family(app.country).label)), h('span.chip', tr(paper(app.country).label))),
+          ct.rules.map((r) => h('div.std', ic('check', 14), h('span', tr(r)))),
+          h('div.grid-2.mt-12', field(tr('Job country'), countrySel), field(tr('Document language'), langSel)))),
+      h('div', h('div.eyebrow.mb-8', tr('Colour')), pal),
+      h('div', h('div.eyebrow.mb-8', tr('Font')), fnt),
+      h('div', h('div.eyebrow.mb-8', tr('Spacing')),
         segmented(DENSITY.map((x) => ({ value: x.id, label: x.label })), d.density || 'normal', (v) => set('density', v))),
       h('div.col.gap-12',
         h('div', photoSw, h('div.tiny.muted.mt-4', photoNote)),
-        ct.signature ? switchEl(d.signature !== false, (v) => set('signature', v), 'Place, date and name at the end of the CV') : null,
-        field('Date on the documents', dateIn))));
+        ct.signature ? switchEl(d.signature !== false, (v) => set('signature', v), tr('Place, date and name at the end of the CV')) : null,
+        field(tr('Date on the documents'), dateIn))));
   }
 
   function jobTab() {
@@ -495,7 +498,7 @@ export async function mount$(root, params, shell) {
     applied.addEventListener('change', () => { app.appliedAt = applied.value; persist(); });
     const url = h('input.input', { type: 'url', placeholder: 'https://', value: app.url || '' });
     url.addEventListener('input', () => { app.url = url.value.trim(); persist(); });
-    const notes = h('textarea.textarea', { rows: 3, placeholder: 'Contact names, interview dates, salary range...' });
+    const notes = h('textarea.textarea', { rows: 3, placeholder: tr('Contact names, interview dates, salary range...') });
     notes.value = app.notes || '';
     notes.addEventListener('input', () => { app.notes = notes.value; persist(); });
     const titleIn = h('input.input', { value: app.title || '' });
@@ -504,30 +507,30 @@ export async function mount$(root, params, shell) {
     compIn.addEventListener('change', () => { app.company = compIn.value.trim(); saveApp(app); renderBar(); });
 
     body.appendChild(h('div.col.gap-12',
-      h('div.grid-2', field('Status', statusSel), field('Applied on', applied)),
-      field('Job title', titleIn), field('Company', compIn),
-      field('Link to the posting', url), field('Notes', notes)));
+      h('div.grid-2', field(tr('Status'), statusSel), field(tr('Applied on'), applied)),
+      field(tr('Job title'), titleIn), field(tr('Company'), compIn),
+      field(tr('Link to the posting'), url), field(tr('Notes'), notes)));
 
     const files = (app.exports || []).slice(0, 6);
     if (files.length) {
-      body.appendChild(h('div', h('div.eyebrow.mb-8', 'Saved files'),
+      body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Saved files')),
         h('div.col', files.map((f) => h('div.issue', { onclick: () => fs.reveal(f.path).catch((e) => toast(e.message, { type: 'bad' })) },
           h('div.w.ellipsis', f.name), h('div.x.ellipsis', `${shortDate(f.at)} · ${f.dir}`))))));
     }
 
     if (an && an.requirements && an.requirements.length) {
       const icon = { met: 'check', partial: 'minus', missing: 'x' };
-      body.appendChild(h('div', h('div.eyebrow.mb-8', 'What the job asks for'),
+      body.appendChild(h('div', h('div.eyebrow.mb-8', tr('What the job asks for')),
         h('div.card', { style: { padding: '2px 12px' } }, an.requirements.map((r) => h('div.req.' + r.status, h('div.st', ic(icon[r.status], 11)),
-          h('div', h('span', r.text), r.importance === 'nice' ? h('span.tag', 'nice to have') : null, r.evidence ? h('div.ev', r.evidence) : null))))));
+          h('div', h('span', r.text), r.importance === 'nice' ? h('span.tag', tr('nice to have')) : null, r.evidence ? h('div.ev', r.evidence) : null))))));
     }
     const qa = (app.answers || []).filter((a) => a.state !== 'skipped');
     if (qa.length) {
-      body.appendChild(h('div', h('div.eyebrow.mb-8', 'Your answers'),
-        h('div.col.gap-12', qa.map((a) => h('div.small', h('div.muted', a.q), h('div.mt-4', a.state === 'none' ? 'I don\'t have this.' : a.a))))));
+      body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Your answers')),
+        h('div.col.gap-12', qa.map((a) => h('div.small', h('div.muted', a.q), h('div.mt-4', a.state === 'none' ? tr('I don\'t have this.') : a.a))))));
     }
     if (app.job && app.job.text) {
-      body.appendChild(h('div', h('div.eyebrow.mb-8', 'Job posting'), h('div.pre.selectable', app.job.text)));
+      body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Job posting')), h('div.pre.selectable', app.job.text)));
     }
   }
 

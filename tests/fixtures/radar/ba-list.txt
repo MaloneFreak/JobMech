@@ -1,0 +1,158 @@
+{
+ "maxErgebnisse": 8,
+ "ergebnisliste": [
+  {
+   "referenznummer": "A-1",
+   "stellenangebotsTitel": "Werkstudent Controlling (m/w/d)",
+   "firma": "Nordlicht Handel GmbH",
+   "stellenangebotsart": "PRAKTIKUM_TRAINEE",
+   "datumErsteVeroeffentlichung": "{{ago:1}}",
+   "stellenlokationen": [
+    {
+     "adresse": {
+      "plz": "20095",
+      "ort": "Hamburg",
+      "land": "DEUTSCHLAND"
+     },
+     "breite": 53.55,
+     "laenge": 10.0
+    }
+   ],
+   "alleBerufe": []
+  },
+  {
+   "referenznummer": "A-2",
+   "stellenangebotsTitel": "Werkstudent Finanzbuchhaltung (w/m/d)",
+   "firma": "Musterspedition AG",
+   "stellenangebotsart": "PRAKTIKUM_TRAINEE",
+   "datumErsteVeroeffentlichung": "{{ago:2}}",
+   "stellenlokationen": [
+    {
+     "adresse": {
+      "plz": "20095",
+      "ort": "Hamburg",
+      "land": "DEUTSCHLAND"
+     },
+     "breite": 53.55,
+     "laenge": 10.0
+    }
+   ],
+   "alleBerufe": []
+  },
+  {
+   "referenznummer": "A-3",
+   "stellenangebotsTitel": "Werkstudent Vertrieb und Controlling",
+   "firma": "Nordlicht Handel GmbH",
+   "stellenangebotsart": "PRAKTIKUM_TRAINEE",
+   "datumErsteVeroeffentlichung": "{{ago:1}}",
+   "stellenlokationen": [
+    {
+     "adresse": {
+      "plz": "20095",
+      "ort": "Hamburg",
+      "land": "DEUTSCHLAND"
+     },
+     "breite": 53.55,
+     "laenge": 10.0
+    }
+   ],
+   "alleBerufe": []
+  },
+  {
+   "referenznummer": "A-4",
+   "stellenangebotsTitel": "Werkstudent Controlling",
+   "firma": "Isar Beispiel GmbH",
+   "stellenangebotsart": "PRAKTIKUM_TRAINEE",
+   "datumErsteVeroeffentlichung": "{{ago:1}}",
+   "stellenlokationen": [
+    {
+     "adresse": {
+      "plz": "80331",
+      "ort": "München",
+      "land": "DEUTSCHLAND"
+     },
+     "breite": 48.14,
+     "laenge": 11.57
+    }
+   ],
+   "alleBerufe": []
+  },
+  {
+   "referenznummer": "A-5",
+   "stellenangebotsTitel": "Controller (m/w/d)",
+   "firma": "Elbe Muster GmbH",
+   "stellenangebotsart": "ARBEIT",
+   "datumErsteVeroeffentlichung": "{{ago:1}}",
+   "stellenlokationen": [
+    {
+     "adresse": {
+      "plz": "20095",
+      "ort": "Hamburg",
+      "land": "DEUTSCHLAND"
+     },
+     "breite": 53.55,
+     "laenge": 10.0
+    }
+   ],
+   "alleBerufe": [],
+   "arbeitszeitVollzeit": true
+  },
+  {
+   "referenznummer": "A-6",
+   "stellenangebotsTitel": "Werkstudent Controlling",
+   "firma": "Muster Personaldienstleistung GmbH",
+   "stellenangebotsart": "PRAKTIKUM_TRAINEE",
+   "datumErsteVeroeffentlichung": "{{ago:1}}",
+   "stellenlokationen": [
+    {
+     "adresse": {
+      "plz": "20095",
+      "ort": "Hamburg",
+      "land": "DEUTSCHLAND"
+     },
+     "breite": 53.55,
+     "laenge": 10.0
+    }
+   ],
+   "alleBerufe": []
+  },
+  {
+   "referenznummer": "A-7",
+   "stellenangebotsTitel": "Studentische Aushilfe Pflege",
+   "firma": "Haus Beispiel",
+   "stellenangebotsart": "PRAKTIKUM_TRAINEE",
+   "datumErsteVeroeffentlichung": "{{ago:1}}",
+   "stellenlokationen": [
+    {
+     "adresse": {
+      "plz": "20095",
+      "ort": "Hamburg",
+      "land": "DEUTSCHLAND"
+     },
+     "breite": 53.55,
+     "laenge": 10.0
+    }
+   ],
+   "alleBerufe": []
+  },
+  {
+   "referenznummer": "A-8",
+   "stellenangebotsTitel": "Working Student Controlling Projects",
+   "firma": "Alsterwerk Beispiel SE",
+   "stellenangebotsart": "PRAKTIKUM_TRAINEE",
+   "datumErsteVeroeffentlichung": "{{ago:3}}",
+   "stellenlokationen": [
+    {
+     "adresse": {
+      "plz": "20095",
+      "ort": "Hamburg",
+      "land": "DEUTSCHLAND"
+     },
+     "breite": 53.55,
+     "laenge": 10.0
+    }
+   ],
+   "alleBerufe": []
+  }
+ ]
+}

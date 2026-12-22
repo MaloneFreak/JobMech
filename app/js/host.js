@@ -1,5 +1,6 @@
 // Bridge to the native host (JobMech.exe). Every capability outside the page goes through here:
 // files, API keys, network, dialogs and PDF printing.
+import { tr, fromHost } from './i18n.js';
 
 const wv = window.chrome && window.chrome.webview;
 export const hosted = !!wv;
@@ -20,12 +21,12 @@ if (wv) {
     const p = pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
-    if (m.ok) p.resolve(m.r); else p.reject(new Error(m.e || 'Host error'));
+    if (m.ok) p.resolve(m.r); else p.reject(Object.assign(new Error(fromHost(m.e) || tr('Host error')), { raw: m.e }));     // raw: the program's own words, for code that looks into them
   });
 }
 
 export function call(method, params = {}) {
-  if (!wv) return Promise.reject(new Error('JobMech must be opened through JobMech.exe.'));
+  if (!wv) return Promise.reject(new Error(tr('JobMech must be opened through JobMech.exe.')));
   return new Promise((resolve, reject) => {
     const id = ++seq;
     pending.set(id, { resolve, reject });
@@ -70,12 +71,12 @@ export async function http({ url, method = 'GET', headers = {}, body = null, sec
   if (stream && onChunk) off = on('http.chunk', (d) => { if (d.reqId === reqId) onChunk(d.text); });
   const abort = () => { call('http.abort', { reqId }).catch(() => {}); };
   if (signal) {
-    if (signal.aborted) { if (off) off(); const e = new Error('Cancelled'); e.name = 'AbortError'; throw e; }
+    if (signal.aborted) { if (off) off(); const e = new Error(tr('Cancelled')); e.name = 'AbortError'; throw e; }
     signal.addEventListener('abort', abort, { once: true });
   }
   try {
     const r = await call('http.request', { reqId, url, method, headers, body, secret, stream, timeoutMs });
-    if (r.aborted) { const e = new Error('Cancelled'); e.name = 'AbortError'; throw e; }
+    if (r.aborted) { const e = new Error(tr('Cancelled')); e.name = 'AbortError'; throw e; }
     return r;
   } finally {
     if (off) off();

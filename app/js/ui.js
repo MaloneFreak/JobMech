@@ -1,5 +1,6 @@
 // Minimal DOM toolkit: element builder, toasts, modal dialogs and dropdown menus.
 import { icon } from './icons.js';
+import { tr } from './i18n.js';
 
 /** h('div.card', { onclick }, child, 'text', [more]) */
 export function h(spec, props, ...children) {
@@ -63,7 +64,7 @@ export function toast(message, { type = 'ok', action = null, ms = 4200 } = {}) {
 }
 
 // ---- modal dialogs --------------------------------------------------------------------------
-export function modal({ title, body, actions = [{ label: 'Close', value: null }], wide = false, dismissable = true }) {
+export function modal({ title, body, actions = [{ label: tr('Close'), value: null }], wide = false, dismissable = true }) {
   return new Promise((resolve) => {
     const close = (v) => { document.removeEventListener('keydown', onKey, true); ov.remove(); resolve(v); };
     const onKey = (e) => {
@@ -92,11 +93,11 @@ export function modal({ title, body, actions = [{ label: 'Close', value: null }]
   });
 }
 
-export function confirmDialog(title, text, { ok = 'Confirm', cancel = 'Cancel', danger = false } = {}) {
+export function confirmDialog(title, text, { ok = tr('Confirm'), cancel = tr('Cancel'), danger = false } = {}) {
   return modal({ title, body: text, actions: [{ label: cancel, value: false }, { label: ok, value: true, primary: true, danger }] }).then((v) => v === true);
 }
 
-export async function promptDialog(title, { label = '', value = '', placeholder = '', ok = 'Save', multiline = false, hint = '' } = {}) {
+export async function promptDialog(title, { label = '', value = '', placeholder = '', ok = tr('Save'), multiline = false, hint = '' } = {}) {
   const input = multiline
     ? h('textarea.textarea', { rows: 5, placeholder })
     : h('input.input', { type: 'text', placeholder });
@@ -104,7 +105,7 @@ export async function promptDialog(title, { label = '', value = '', placeholder 
   const res = await modal({
     title,
     body: h('div.field', label ? h('label', label) : null, input, hint ? h('div.hint', hint) : null),
-    actions: [{ label: 'Cancel', value: null }, { label: ok, primary: true, value: () => input.value }],
+    actions: [{ label: tr('Cancel'), value: null }, { label: ok, primary: true, value: () => input.value }],
   });
   return res;
 }

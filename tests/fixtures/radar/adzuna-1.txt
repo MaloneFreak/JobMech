@@ -1,0 +1,20 @@
+{
+ "results": [
+  {
+   "id": 7001,
+   "title": "Werkstudent <strong>Controlling</strong> (m/w/d)",
+   "company": {
+    "display_name": "Speicherstadt Beispiel GmbH"
+   },
+   "location": {
+    "display_name": "Hamburg, Deutschland"
+   },
+   "latitude": 53.54,
+   "longitude": 9.99,
+   "redirect_url": "https://www.adzuna.de/land/ad/7001",
+   "created": "{{ago:1}}",
+   "description": "Du unterstützt unser Controlling bei Berichten und Analysen in Excel…",
+   "contract_time": "part_time"
+  }
+ ]
+}

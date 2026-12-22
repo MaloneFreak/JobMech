@@ -54,7 +54,8 @@ window.T = (() => {
   const run = async (suite, fn) => {
     try { await fn(); }
     catch (e) { ok('suite ran to the end', false, String(e && e.stack ? e.stack : e)); }
-    return JSON.stringify({ suite, total: results.length, failed: results.filter((r) => !r.pass) });
+    // plain ASCII: a Windows console turns curly quotes into straight ones, which would end a string early
+    return JSON.stringify({ suite, total: results.length, failed: results.filter((r) => !r.pass) }).replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
   };
   return { results, sleep, ok, eq, waitFor, $, $$, byText, type, mod, throws, toastText, dialogClick, menuClick, portrait, run };
 })();

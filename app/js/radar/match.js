@@ -1,0 +1,503 @@
+// The score. Every advert is compared with the search profile on this computer, by fixed rules and without any AI,
+// so that a search costs nothing and the same advert always gets the same answer. Each point has a reason the user
+// can read, with the words of the advert it rests on.
+//
+//   title 45 + skills 25 + place 10 + kind of job 10 + freshness 10 = 100, minus what speaks against it
+import { fold, escapeRe, cleanTitle, sentences, quoteAt, withoutWishes } from './text.js';
+import { readPlace, findTown, distanceKm } from './places.js';
+import { countryOf, educationRank } from './countries.js';
+import { levelRank, languageName, searchTerms, LEVELS } from './profile.js';
+import { guessLang } from '../style.js';
+import { tr, inline } from '../i18n.js';
+
+export const STRONG = 70;
+export const MAYBE = 45;
+export const bandOf = (score) => (score >= STRONG ? 'strong' : score >= MAYBE ? 'maybe' : 'weak');
+
+// ---------------------------------------------------------------------------------- titles
+
+const set = (words) => new Set(words.split(' '));
+
+function stemDe(word) {
+  if (/^account(?:ing|ants?)$/.test(word)) return 'accounting';     // bookkeeping; "Account Manager" is sales
+  let w = word;
+  for (let i = 0; i < 3; i++) {
+    const s = w.replace(/(?:innen|ungen|ing|ung|ant|in|en|er|es|e|n|s)$/, '');
+    if (s === w || s.length < 5) break;
+    w = s;
+  }
+  return w;
+}
+
+// Portuguese names a job after the person, the field or the activity: "vendedora", "vendas". One stem for each family.
+const FAMILIES = [
+  [/^financ/, 'financ'], [/^engenh/, 'engenh'], [/^desenvolv/, 'desenvolv'], [/^(?:contador|contab)/, 'contab'], [/^program(?:ador|acao)/, 'programad'], [/^vend(?:a|edora?)s?$|^vendedores$/, 'vend'],
+  [/^compr(?:a|adora?)s?$|^compradores$/, 'compr'], [/^recrut/, 'recrut'], [/^auditor/, 'audit'], [/^logistic/, 'logist'], [/^advo(?:g|c)a/, 'advog'], [/^psicolog/, 'psicolog'], [/^farmac/, 'farmac'],
+  [/^nutricion|^nutricao/, 'nutric'], [/^administrador|^administracao/, 'administrad'], [/^secretari/, 'secretari'], [/^juridic/, 'juridic'], [/^pedagog/, 'pedagog'], [/^cozinh/, 'cozinh'], [/^eletricist/, 'eletricist'],
+  [/^arquitet/, 'arquitet'], [/^projet/, 'projet'], [/^comunica/, 'comunic'], [/^accounti?(?:ng|ants?)/, 'accounting'], [/^developers?$|^development$/, 'develop'], [/^engineer/, 'engineer'],
+];
+function stemBr(word) {
+  const f = FAMILIES.find(([re]) => re.test(word));
+  if (f) return f[1];
+  if (word.length < 5) return word;
+  return word.replace(/oes$/, 'ao').replace(/(?<=\w{2})ais$/, 'al').replace(/(?<=[rz])es$/, '').replace(/s$/, '').replace(/(?<=\w{4})[aoe]$/, '');
+}
+
+// For each country:
+//   kind: words that say what kind of job it is, not which job; they are judged separately
+//   generic: words that titles share across professions, so on their own they say little
+//   compounds: whether words are built from others, as in "Finanzbuchhalter"
+//   rules: kinds of job as titles name them; special: the kinds that an ad always names
+const WORDS = {
+  de: {
+    kind: /\b(?:werkstudent\w*|working student|studentische\w*|hilfskraft|student(?:in|en|isch\w*)?|praktik(?:um|ant\w*|a)|pflichtpraktikum|internships?|interns?|trainee\w*|ausbildung\w*|azubis?|auszubildende\w*|apprentice\w*|duales? studium|aushilfe\w*|mini-?job\w*|vollzeit|teilzeit|full-?time|part-?time|befristet|unbefristet|remote|hybrid|home-?office)\b/g,
+    stop: set('und and oder or fur for im in am an der die das den dem des the a of mit with als as zum zur bei von to ein eine m w d f x gn all genders ab sofort gesucht job stelle bereich'),
+    generic: set('manager management mitarbeiter mitarbeit assistant assistent assistenz specialist spezialist fachkraft leiter leitung lead head berater consultant analyst referent sachbearbeiter sachbearbeit experte expert associate officer kaufmann kauffrau helfer techniker engineer ingenieur entwickler developer senior junior teamleiter koordinator coordinator'),
+    stem: stemDe, compounds: true,
+    ungender: (t) => t.replace(/([a-z])[:*_/]-?(?:innen|in|frau|r|e|n)\b/g, '$1').replace(/\((?:in|innen|r|e|n)\)/g, ''),
+    rules: [
+      ['student', /werkstud|working student|studentische\w* (?:hilfskraft|aushilfe|mitarbeit)|student assistant|studentenjob|student job/],
+      ['intern', /praktik(?:um|ant|a\b)|\binterns?\b|\binternships?\b/],
+      ['trainee', /\btrainee|graduate program|volont[aä]r/],
+      ['apprentice', /\bazubi|auszubildende|\bausbildung (?:zu[mr]|als|\d)|^ausbildung\b|\bausbildungsplatz|duales? studium|apprentice/],
+      ['mini', /mini-?job|geringfugig|(?:520|538|556|603)[\s-]*(?:€|euro)/],
+    ],
+    special: ['student', 'intern', 'trainee', 'apprentice', 'mini'],
+    body: [['part', /teilzeit|part-?time/], ['full', /vollzeit|full-?time/]],
+    senior: /\b(?:senior|sr|lead|head of|principal|staff|director|leiter(?:in)?|leitung|teamleit\w*|abteilungsleit\w*)\b/i,
+    pool: /initiativbewerbung|talent ?pool|talent community|unsolicited application/,
+  },
+  br: {
+    kind: /\b(?:estagi\w*|trainee\w*|(?:jovem|menor) aprendiz|aprendiz\w*|internships?|interns?|temporari\w*|clt|pj|efetiv\w*|(?:meio|periodo|tempo) (?:periodo|integral)|full-?time|part-?time|remot\w*|hibrid\w*|presencial|home-?office|hybrid)\b/g,
+    stop: set('a o as os de da do das dos e em com no na nos nas para pra por um uma ao ou the of and for in to i ii iii iv v jr sr pl junior pleno plena senior vaga vagas oportunidade pessoa pessoas profissional exclusiva exclusivo afirmativa pcd urgente contrata sp rj mg pr rs sc ba pe ce df go es'),
+    generic: set('analista assistente auxiliar tecnico tecnica gerente gerencia coordenador coordenadora coordenacao supervisor supervisora consultor consultora especialista desenvolvedor desenvolvedora engenheiro engenheira operador operadora lider encarregado encarregada agente ajudante atendente diretor diretora chefe responsavel area setor geral gestor gestora gestao manager management analyst engineer developer assistant specialist lead head consultant coordinator'),
+    stem: stemBr, compounds: false,
+    ungender: (t) => t.replace(/([a-z])\/(?:a|o|as|os)\b/g, '$1').replace(/\((?:a|o|as|os)\)/g, ''),
+    rules: [
+      ['intern', /\bestagi|\binterns?\b|\binternships?\b/],
+      ['trainee', /\btrainee/],
+      ['apprentice', /\baprendiz/],
+      ['temp', /\btemporari[oa]|\bsafrista|prazo determinado/],
+      ['pj', /\bpj\b|pessoa juridica|freelanc/],
+      ['part', /meio periodo|part-?time/],
+      ['full', /\bclt\b/],
+    ],
+    special: ['intern', 'trainee', 'apprentice'],
+    body: [['part', /meio periodo|part-?time/], ['full', /\bclt\b|contrato efetivo|vaga efetiva/], ['pj', /\bpj\b/], ['temp', /(?:contrato|vaga|trabalho) temporari[oa]|prazo determinado/]],
+    senior: /(?<!\p{L})(?:s[eê]nior|sr|lead|head|principal|staff|director|diretora?|gerente|coordenadora?|supervisora?|l[ií]der|especialista|chefe)(?!\p{L})/iu,
+    mid: /(?<!\p{L})(?:plen[oa]|pl|mid-?level)(?!\p{L})/iu,
+    pool: /banco de (?:talentos?|curriculos?|candidatos?)|cadastro (?:de )?reserva|talent ?pool|talent community/,
+  },
+};
+for (const w of Object.values(WORDS)) w.generic = new Set([...w.generic].map(w.stem));
+const wordsOf = (country) => WORDS[country] || WORDS.de;
+
+/** The words of a title that tell which job it is, reduced so that "Entwicklerin" meets "Entwickler" and "Entwicklung". */
+export const titleWords = (title, country = 'de') => [...new Set(rawWords(title, wordsOf(country)).map(wordsOf(country).stem))];
+
+function rawWords(title, L) {
+  const t = L.ungender(fold(cleanTitle(title))).replace(L.kind, ' ');
+  return (t.match(/[a-z0-9+#.]+/g) || []).map((w) => w.replace(/^\.+|\.+$/g, '')).filter((w) => w.length > 1 && !L.stop.has(w));
+}
+
+/** How well a word of a job title answers a wanted word. "Finanzbuchhalter" answers "Buchhalter"; the other way round it is only a hint. */
+function wordMatch(want, have, compounds) {
+  if (want === have) return 1;
+  if (!compounds) {
+    let n = 0;
+    while (n < want.length && want[n] === have[n]) n++;
+    return n >= 7 && n >= Math.max(want.length, have.length) * 0.8 ? 0.8 : 0;
+  }
+  if (want + have === 'accountaccounting' || have + want === 'accountaccounting') return 0;
+  const [s, l] = want.length < have.length ? [want, have] : [have, want];
+  if (l === s + 'in') return 1;                                   // "Koch" and "Köchin"
+  if (s.length < 5) return 0;
+  if (l.startsWith(s) || l.endsWith(s)) return s === want ? 0.9 : 0.4;
+  if (s === want && s.length >= 6 && l.includes(s)) return 0.8;
+  let same = 0;
+  while (same < s.length && s[same] === l[same]) same++;
+  return same >= 9 && same >= l.length * 0.65 ? 0.8 : 0;          // "Pflegefachkraft" and "Pflegefachmann"
+}
+
+/** How much of one wanted title is in a job title, 0 to 1. */
+export function titleCoverage(wanted, title, country = 'de') {
+  const L = wordsOf(country);
+  const want = titleWords(wanted, country);
+  const words = rawWords(title, L);
+  if (!want.length || !words.length) return 0;
+  const have = [...words, ...(L.compounds ? words.slice(1).map((w, i) => words[i] + w) : [])].map(L.stem);        // "Software Entwickler" is a "Softwareentwickler"
+  let got = 0;
+  let all = 0;
+  const only = want.every((w) => L.generic.has(w));
+  for (const w of want) {
+    const weight = L.generic.has(w) && !only ? 0.6 : 1;
+    all += weight;
+    got += weight * Math.max(...have.map((x) => wordMatch(w, x, L.compounds)));
+  }
+  return got / all;
+}
+
+const containsWord = (haystack, needle) => {
+  const n = fold(needle);
+  if (!n) return false;
+  const edge = (c) => (/[a-z0-9]/.test(c) ? true : false);
+  const re = new RegExp((edge(n[0]) ? '(?<![a-z0-9])' : '') + escapeRe(n) + (edge(n[n.length - 1]) ? '(?![a-z0-9])' : ''));
+  return re.test(haystack);
+};
+/** "Sales" does not hide "Salesforce"; "Vertrieb" does hide "Vertriebsmitarbeiter". */
+export const neverHit = (title, word) => containsWord(fold(title), word) || (fold(word).length >= 6 && fold(title).includes(fold(word)));
+
+// ---------------------------------------------------------------------------------- kind of job
+
+/** The kinds of job an advert offers. An empty list means that it does not say. */
+export function kindsOf(job, country = 'de') {
+  const L = wordsOf(country);
+  const title = fold(job.title);
+  const kinds = new Set(job.kinds || []);
+  for (const [id, re] of L.rules) if (re.test(title)) kinds.add(id);
+  const special = L.special.filter((k) => kinds.has(k));
+  // Job boards file working students and interns under the same heading: the title decides.
+  if (special.length > 1) {
+    const named = special.filter((k) => L.rules.find((r) => r[0] === k)[1].test(title));
+    if (named.length) { for (const k of special) if (!named.includes(k)) kinds.delete(k); }
+  }
+  if (!kinds.size || (country === 'de' && !special.length && kinds.size < 2)) {
+    const body = title + ' ' + fold(String(job.text || '').slice(0, 5000));
+    for (const [id, re] of L.body) if (re.test(body)) kinds.add(id);
+  }
+  return [...kinds];
+}
+
+function judgeKind(job, profile) {
+  const L = wordsOf(profile.country);
+  const kinds = kindsOf(job, profile.country);
+  const want = profile.types;
+  if (!want.length) return { points: 10, kinds };
+  // A full-time internship is an internship: whoever wants a job does not get it as one.
+  const learner = kinds.filter((k) => ['student', 'intern', 'apprentice'].includes(k));
+  if (learner.length && !learner.some((k) => want.includes(k)) && !(kinds.includes('trainee') && want.includes('trainee'))) return { points: 0, kinds, out: 'type' };
+  if (kinds.some((k) => want.includes(k))) return { points: 10, kinds };
+  if (!kinds.some((k) => L.special.includes(k)) && want.every((k) => L.special.includes(k))) {
+    // An ad for students or trainees says so. Until the full text has been read, the question stays open.
+    if (!job.text) return job.detail || job.html ? { points: 4, kinds } : { points: 0, kinds, out: 'type' };
+    // "Experience as a working student" is a wish about the past, and in German "intern" only means "internal".
+    const top = fold(sentences(job.text.slice(0, 1500)).filter((s) => !/experi[eê]nc|erfahrung|previous|former|background|kenntnisse|viv[eê]ncia/i.test(s)).join('\n')).replace(/\binterns?\b/g, ' ');
+    return L.rules.some(([id, re]) => want.includes(id) && re.test(top)) ? { points: 8, kinds, open: true } : { points: 0, kinds, out: 'type' };
+  }
+  if (!kinds.length) return want.includes('full') ? { points: 8, kinds } : { points: 4, kinds, open: true };
+  return { points: 0, kinds, out: 'type' };
+}
+
+// ---------------------------------------------------------------------------------- place
+
+function judgePlace(job, profile) {
+  const read = readPlace(job.place, profile.country);
+  const points = job.points && job.points.length ? job.points : read.towns;
+  const remote = !!job.remote || read.remote;
+  if (!points.length && !read.here && !remote && job.place) return { points: 0, out: 'place' };
+  if (profile.remote && remote) return { points: 10, note: tr('Remote') };
+  let best = null;
+  for (const want of profile.places) {
+    if (Number.isFinite(want.lat)) for (const p of points) { const km = distanceKm(want, p); if (!best || km - want.km < best.km - best.want.km) best = { km, want }; }
+    // "Campinas, São Paulo" names the town of São Paulo only as a state, so in Brazil the towns that were read decide
+    const same = profile.country === 'br' ? read.towns.includes(findTown(want.name, 'br')) : containsWord(fold(job.place), want.name);
+    if (same) return { points: 10, km: 0, note: want.name };
+  }
+  // The distance is measured between town centres, so a job at the edge of the circle gets a little room.
+  if (best && best.km <= best.want.km + 3) return { points: 10, km: Math.round(best.km), note: best.km < 1 ? best.want.name : tr`${Math.round(best.km)} km from ${best.want.name}` };
+  if (profile.anywhere) return { points: profile.places.length ? 4 : 10 };          // willing to move: jobs near home rank higher
+  if (best || !profile.places.length || remote) return { points: 0, out: 'place' };
+  // "Minas Gerais" and no town: too vague to measure, but enough to rule out another state
+  const home = profile.places.map((w) => (findTown(w.name, profile.country) || {}).state).filter(Boolean);
+  if (read.states.length && home.length && !read.states.some((s) => home.includes(s))) return { points: 0, out: 'place' };
+  return { points: 3, unknown: true };
+}
+
+// ---------------------------------------------------------------------------------- languages
+
+const LANG_WORD = {
+  de: '(?:deutschkenntnis\\w*|deutsch-?sprach\\w*|deutsche[nrms]?\\s+(?:und\\s+(?:der\\s+)?englische[nrms]?\\s+)?sprach\\w*|deutsch|german|alem[aã]o)',
+  en: '(?:englischkenntnis\\w*|englisch\\w*|english|ingl[eê]s)',
+  fr: '(?:franz[oö]sisch\\w*|french|franc[eê]s)', es: '(?:spanisch\\w*|spanish|espanhol|castelhano)', it: '(?:italienisch\\w*|italiano?)', pt: '(?:portugiesisch\\w*|portuguese|portugu[eê]s|l[ií]ngua portuguesa)',
+  nl: '(?:niederl[aä]ndisch\\w*|dutch|holand[eê]s)', pl: '(?:polnisch\\w*|polish|polon[eê]s)', tr: '(?:t[uü]rkisch\\w*|turkish|turco)', ru: '(?:russisch\\w*|russian|russo)', uk: '(?:ukrainisch\\w*|ukrainian|ucraniano)',
+  ar: '(?:arabisch\\w*|arabic|[aá]rabe)', zh: '(?:chinesisch\\w*|chinese|mandarin|mandarim|chin[eê]s)', ro: '(?:rum[aä]nisch\\w*|romanian|romeno)', hr: '(?:kroatisch\\w*|croatian|croata)', ja: '(?:japanisch\\w*|japanese|japon[eê]s)',
+};
+const ANY_LANG = new RegExp('(?<!\\p{L})(?:' + Object.values(LANG_WORD).join('|') + ')', 'iu');
+const CUE = /kenntnis|sprach|sprich|spreche|\bspeak|spoken|written|fluen|proficien|language|native|mother tongue|\blevel\b|niveau|command of|wort und schrift|verhandlungssicher|flie(?:ß|ss)end|muttersprach|\b[abc][12]\b|communicat|kommuni|comunica|\bskills?\b|flu[eê]n|idioma|l[ií]ngua|n[ií]vel|avan[cç]ad|intermedi[aá]ri|b[aá]sic|conversa[cç]|leitura|escrita|dom[ií]nio|conhecimento|no[cç][oõ]es|\bfala|nativ|t[eé]cnico/i;
+const NOT_A_SKILL = /sprachkurs|deutschkurs|german (?:course|class|lesson)|language (?:course|class)|deutsch lernen|learn german|(?:reembolso|aux[ií]lio|subs[ií]dio|incentivo|conv[eê]nio|parceria)[^.\n]{0,30}idioma|(?:aulas?|cursos?|escola|professor[ae]?s?|ensino|bolsas?|desconto\w*) (?:\p{L}+ ){0,3}(?:idiomas|ingl[eê]s|espanhol|alem[aã]o)|german (?:market|compan|law|office|team|client|customer|branch|headquarter|public holiday|start-?up|engineering|tax)|englisch(?:er|e) titel/iu;
+const PLUS = /\bplus\b|advantage|beneficial|\basset\b|nice[\s-]to[\s-]have|desirable|preferred|\bbonus\b|ideally|von vorteil|vorteilhaft|w(?:ü|ue)nschenswert|idealerweise|optional|gern(?:e)? gesehen|hilfreich|helpful|willkommen|diferencia(?:l|is)|desej[aá]ve(?:l|is)|vantagem|preferencialmente|facultativ|agregador/i;
+const NOT_NEEDED = /(?:\bnot?\b|\bnicht\b|\bkeine?\b)\s+(?:\w+\s+){0,3}(?:required|necessary|needed|erforderlich|notwendig|voraussetzung|a must|zwingend)|\bno german\b|\bkeine deutschkenntnisse\b|without german|ohne deutschkenntnisse|n[aã]o (?:[eé]|ser[aá]|s[aã]o|h[aá]) (?:\p{L}+ ){0,2}(?:necess[aá]ri|obrigat[oó]ri|exig|requisito|preciso)|n[aã]o exig|sem (?:necessidade|exig[eê]ncia) de|dispensa/iu;
+// "Diferenciais: inglês e espanhol" makes both a wish.
+const PLUS_BEFORE = /(?:diferencia(?:l|is)|desej[aá]ve(?:l|is)|nice[\s-]to[\s-]have|von vorteil|w(?:ü|ue)nschenswert)[^.:]{0,15}:/i;
+const SEP = /\s(?:und|and|sowie|as well as|or|oder|&|e|ou)\s|[,;/]|\s[–-]\s|\bbut\b|\baber\b|\bwhile\b/gi;
+
+function wordsLevel(s) {
+  const cefr = [...s.matchAll(/\b([abc][12])\b/gi)].map((m) => levelRank(m[1]));
+  if (cefr.length) return { rank: Math.min(...cefr), named: true };
+  if (/muttersprach|native|mother tongue|\bnativ[oa]\b/i.test(s)) return { rank: 6, named: true };
+  if (/intermedi[aá]ri/i.test(s)) return { rank: 3, named: true };
+  if (/fluen|flie(?:ß|ss)end|verhandlungssicher|stilsicher|business[\s-]?(?:level|fluent|proficien)|excellent|exzellent|hervorragend|ausgezeichnet|very good|sehr gut|proficien|full professional|outstanding|perfe[ck]t|einwandfrei|flu[eê]n(?:te|cia)|avan[cç]ad|profici[eê]n|excelente|[oó]tim[oa]\b/i.test(s)) return { rank: 5, named: true };
+  if (/\bgood\b|\bgute?[nrms]?\b|strong|solid|\bsicher|advanced|fortgeschritten|konversationssicher|confident|fundiert|\bbo[mna]s?\b|dom[ií]nio|s[oó]lid/i.test(s)) return { rank: 4, named: false };
+  if (/intermediate|conversational|sufficient|ausreichend|working knowledge|conversa[cç]|conversar|t[eé]cnico|instrumental|leitura/i.test(s)) return { rank: 3, named: true };
+  if (/\bbasic|grundkenntnis|basiskenntnis|erste \w*kenntnis|b[aá]sic[oa]|no[cç][oõ]es/i.test(s)) return { rank: 2, named: true };
+  return null;
+}
+
+/** The level a sentence asks for in one language, reading only the words that belong to it: "Fluent English and good German". */
+function levelIn(sentence, m) {
+  const joined = sentence.replace(/\b(written|spoken|verbal|oral|wort)(\s+(?:and|und|&)\s+)(written|spoken|verbal|oral|schrift)\b/gi, (_, a, mid, b) => a + '_'.repeat(mid.length) + b);
+  const before = joined.slice(0, m.index);
+  const after = joined.slice(m.index + m[0].length).replace(/^\s*[-–:]\s*(?=n[ií]vel)/i, ' ');       // "Inglês - nível intermediário"
+  const seps = [...before.matchAll(SEP)];
+  const cut = seps.length ? seps[seps.length - 1] : null;
+  const pre = cut ? before.slice(cut.index + cut[0].length) : before.slice(-70);
+  const post = after.split(SEP)[0].slice(0, 70);
+  const own = wordsLevel(m[0] + ' ' + pre + ' ' + post);
+  if (own) return own;
+  if (cut && /und|and|sowie|as well|or|oder|&|\/|\se\s|\sou\s/i.test(cut[0]) && ANY_LANG.test(before.slice(Math.max(0, cut.index - 34), cut.index))) {   // "fluent in English and German"
+    const lvl = wordsLevel(before.slice(0, cut.index).split(/[;:.]/).pop());
+    if (lvl) return lvl;
+  }
+  const rest = after.slice(post.length);
+  const j = /^\s*(?:und|and|sowie|or|oder|&|\/|-|e|ou)\s+(.*)$/is.exec(rest) || /^\s*[&/-]\s*(.*)$/is.exec(rest);
+  if (j && ANY_LANG.test(j[1].slice(0, 30))) return wordsLevel(j[1].split(/[;.]/)[0]);                                                       // "Deutsch und Englisch fließend"
+  return null;
+}
+
+/** The language that would do just as well: "inglês ou espanhol fluente". */
+function otherOf(s, m) {
+  const after = s.slice(m.index + m[0].length);
+  const before = s.slice(0, m.index);
+  return Object.keys(LANG_WORD).find((code) => {
+    const w = new RegExp('^\\s*(?:e/ou|ou|or|oder)\\s+(?:\\p{L}+\\s+)?' + LANG_WORD[code], 'iu');
+    const b = new RegExp(LANG_WORD[code] + '\\s+(?:\\p{L}+\\s+)?(?:e/ou|ou|or|oder)\\s+$', 'iu');
+    return w.test(after) || b.test(before);
+  }) || '';
+}
+
+/** What an advert asks for in one language: null, or { rank, named, quote, or }. rank 0 means "not needed", said in so many words. */
+export function languageNeed(text, code) {
+  const re = new RegExp('(?<![\\p{L}])' + LANG_WORD[code] + '(?![\\p{L}])', 'iu');
+  let need = null;
+  let free = null;
+  for (const full of sentences(text)) {
+    for (const s of full.length > 320 ? full.match(/.{1,300}(?:\s|$)/gs) || [full] : [full]) {
+      const m = re.exec(s);
+      if (!m || NOT_A_SKILL.test(s)) continue;
+      const quote = quoteAt(s, m.index, m.index + m[0].length);
+      if (NOT_NEEDED.test(s)) { free = { rank: 0, named: true, quote }; continue; }
+      if (!CUE.test(s) && !/kenntnis/i.test(m[0])) continue;
+      if (PLUS_BEFORE.test(s.slice(0, m.index))) continue;
+      const clause = s.slice(m.index).split(/[,;]|\s(?:und|and|sowie|e)\s/i)[0];
+      if (PLUS.test(clause) || (PLUS.test(s) && !ANY_LANG.test(s.replace(m[0], ' ')))) continue;
+      const lvl = levelIn(s, m) || { rank: 4, named: false };
+      if (!need || lvl.rank > need.rank) need = { ...lvl, quote, or: otherOf(s, m) };
+    }
+  }
+  return free || need;
+}
+
+// ---------------------------------------------------------------------------------- other conditions
+
+const YEARS = /(?:(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|–|bis|to)\s*\d{1,2}\s*)?(?:\+\s*)?(?:jahre?n?|years?|yrs)\b(?:'|’)?[^.\n]{0,60}?(?:erfahrung|experience|praxis))|(mehrj(?:ä|ae)hrige\w*[^.\n]{0,40}erfahrung|several years[^.\n]{0,40}experience)/gi;
+// "3 anos de experiência", "experiência mínima de 2 anos"; not "há mais de 20 anos no mercado"
+const YEARS_PT = /experi[eê]ncia[^.\n]{0,50}?(\d{1,2})\s*(?:(?:a|à|at[eé]|-|–)\s*\d{1,2}\s*)?(?:\([^)]*\)\s*)?\+?\s*anos?(?!\p{L})|(\d{1,2})\s*(?:(?:a|à|at[eé]|-|–)\s*\d{1,2}\s*)?(?:\([^)]*\)\s*)?\+?\s*anos?(?!\p{L})[^.\n]{0,40}?(?:experi[eê]ncia|viv[eê]ncia|atua[cç][aã]o)/giu;
+const BRAG_PT = /mercado|\bsomos\b|empresa (?:com|que|l[ií]der)|nossa (?:hist[oó]ria|trajet[oó]ria)|anos de hist[oó]ria/i;
+const HOURS = /(\d{1,2})(?:[.,]\d{1,2})?\s*(?:(?:-|–|bis|to)\s*(\d{1,2})(?:[.,]\d{1,2})?\s*)?(?:std\.?|stunden|hours|hrs|h)\s*(?:\/|pro|per|a|je|in der|each)?\s*(?:woche|week|wöchentlich|weekly)/gi;
+const HOURS_PT = /(\d{1,2})\s*(?:h|hs|hrs|horas)\s*(?:\/|por|na|de trabalho)?\s*seman(?:a|al|ais)(?!\p{L})/giu;
+const DAILY_PT = /(?<!(?:acima|mais|menos|partir) de |superior a )(?<!\d)0?(\d)\s*(?:h|hs|horas)\s*(?:\/\s*dia|por dia|di[aá]rias?)(?!\p{L})/giu;
+const NO_VISA = /\b(?:no|not|unable|cannot|can't|don't|kein\w*|nicht)\b[^.\n]{0,60}(?:visa|visum|sponsor)|(?:valid|gültige?\w*|existing|bestehende\w*|unrestricted|uneingeschränkte\w*)[^.\n]{0,50}(?:work permit|work authori[sz]ation|right to work|arbeitserlaubnis|arbeitsgenehmigung|aufenthalts\w+)/i;
+const VISA_HELP = /visa (?:support|sponsorship|assistance)|sponsor\w* (?:your |a |the )?visa|(?:hilfe|unterstützung)[^.\n]{0,30}(?:visum|visa)|relocation (?:support|package|assistance)/i;
+const AGENCY_NAME = /personal(?:dienst|service|vermittl|leasing|management|beratung|lösung|partner)|zeitarbeit|staffing|recruit(?:ing|ment)|\b(?:randstad|adecco|manpower|hays|tempton|persona service|dis ag|amadeus fire|page personnel|michael page|robert half|gi group|timepartner|orizon|piening|arwa|unique personal|walter-fach-kraft|hofmann personal|i\.k\. hofmann|expertum|ferchau|brunel|akkodis|avitea|job ag|office people|univativ|studitemps|jobvalley|zenjob)\b/i;
+const AGENCY_TEXT = /arbeitnehmerüberlassung|im rahmen der (?:direktvermittlung|personalvermittlung)|(?:für|im auftrag) unsere[ns]? (?:namhaften |renommierten )?(?:kunden|mandanten)\b[^.\n]{0,60}suchen|on behalf of our client/i;
+
+const AGENCY_NAME_BR = /\brh\b|recursos humanos|recrutamento|talentos\b|m[aã]o de obra|trabalho tempor[aá]rio|empregos|\b(?:luandre|employer|soulan|allis|manpowergroup|michael page|robert walters|nossa ag[eê]ncia|catho|infojobs)\b/i;
+const AGENCY_TEXT_BR = /(?:recruta|seleciona|contrata|vaga|oportunidade)\w* para (?:o )?(?:nosso|um|uma?|empresa)?\s*(?:cliente|empresa (?:cliente|parceira|do (?:ramo|segmento)))|nosso cliente[^.\n]{0,60}(?:busca|contrata|procura)|empresa cliente/i;
+
+export function isAgency(job, country = 'de') {
+  const top = String(job.text || '').slice(0, 6000);
+  return !!job.agency || AGENCY_NAME.test(job.company || '') || AGENCY_TEXT.test(top) || (country === 'br' && (AGENCY_NAME_BR.test(job.company || '') || AGENCY_TEXT_BR.test(top)));
+}
+
+// Ads that Brazilian law and practice reserve for some people. "Também para PcD" is open to all.
+const PCD = /(?:vagas?|oportunidades?|processo seletivo|posi[cç][aã]o|sele[cç][aã]o)[^.\n]{0,30}(?:exclusiv|afirmativ|reservad)[^.\n]{0,40}(?:\bpcds?\b|pessoas? com defici)/i;
+const PCD_TITLE = /\bpcds?\b|pessoas? com defici/i;
+const PCD_ALSO = /tamb[eé]m|inclusive|aceita|extensiv|\be pcd|\+ ?pcd|ampla/i;
+const AFFIRM = /(?:vagas?|oportunidades?|processo seletivo|posi[cç][aã]o) (?:\p{L}+ ){0,2}(?:afirmativ|exclusiv)[ao]s?[^.\n]{0,80}/iu;
+const reservedForPcd = (job) => (PCD_TITLE.test(job.title || '') && !PCD_ALSO.test(job.title)) || sentences(job.text).some((s) => PCD.test(s) && !PCD_ALSO.test(s) && !/todas as/i.test(s));
+
+/** The education an ad insists on: { rank, quote }, rank as in EDUCATION, or null. A sentence that offers a choice counts with its lower half. */
+export function educationNeed(text) {
+  let need = null;
+  for (const s of sentences(text)) {
+    if (PLUS.test(s)) continue;
+    const ranks = [];
+    let at = 0;
+    const see = (re, rank) => { const m = re.exec(s); if (m) { ranks.push(rank); at = m.index; } };
+    const now = /cursando|em (?:andamento|curso)|incomplet|estudantes?(?: d[eoa]|\b)|matriculad|a partir do \d|per[ií]odo/i.test(s);
+    see(/ensino m[eé]dio|2[ºo°] grau|segundo grau/i, 1);
+    see(/(?:[Ee]nsino|[Cc]urso|[Ff]orma[cç][aã]o|[Nn][ií]vel) [Tt][eé]cnic[oa]|[Tt][eé]cnic[oa] (?:completo|em \p{Lu})/u, 2);
+    see(/(?:ensino|n[ií]vel|curso|forma[cç][aã]o(?: acad[eê]mica)?(?: de n[ií]vel)?) superior|superior (?:completo|em|cursando|incompleto)|gradua[cç][aã]o|graduad[oa]|bachar(?:el|elado)|forma[cç][aã]o (?:completa )?em \p{Lu}/iu, now ? 3 : 4);
+    if (/p[oó]s[- ]?gradua[cç][aã]o|especializa[cç][aã]o (?:em|completa)|mestrado|doutorado|\bmba\b/i.test(s)) { ranks.splice(0, ranks.length, ...(ranks.includes(4) && !/p[oó]s[- ]?gradua/i.test(s) ? [4] : [5])); }
+    if (!ranks.length) see(/cursando|matriculad[oa]/i, 3);
+    if (!ranks.length) continue;
+    if (now && ranks.includes(4)) ranks.push(3);
+    const rank = Math.min(...ranks);
+    if (!need || rank > need.rank) need = { rank, quote: quoteAt(s, at, at + 20) };
+  }
+  return need;
+}
+
+const first = (re, text) => { re.lastIndex = 0; for (const s of sentences(text)) { re.lastIndex = 0; const m = re.exec(s); if (m) return { m, quote: quoteAt(s, m.index, m.index + m[0].length) }; } return null; };
+
+const freshness = (days) => (days == null ? 4 : days <= 1 ? 10 : days <= 3 ? 8 : days <= 7 ? 6 : days <= 14 ? 3 : 0);
+export function ageDays(posted, now = Date.now()) {
+  const t = Date.parse(posted || '');
+  return Number.isFinite(t) ? Math.max(0, (now - t) / 86400000) : null;
+}
+
+// ---------------------------------------------------------------------------------- the verdict
+
+export const OUT_TEXT = {
+  title: tr('a different job'), place: tr('too far away'), type: tr('another kind of job'), word: tr('a word you never want to see'),
+  company: tr('an employer you hid'), agency: tr('from a staffing agency'), pool: tr('a talent pool, not an open job'), pcd: tr('reserved for people with disabilities (PcD)'), closed: tr('no longer online'), old: tr('too old'), full: tr('below the 400 best matches'),
+};
+
+/**
+ * { score, band, out, kinds, reasons: [{ kind: good|warn|bad, text, quote }] }
+ * `out` names the reason when the job is left out altogether.
+ */
+export function judge(job, profile, now = Date.now()) {
+  const reasons = [];
+  const good = (text, quote = '') => reasons.push({ kind: 'good', text, quote });
+  const warn = (text, quote = '') => reasons.push({ kind: 'warn', text, quote });
+  const bad = (text, quote = '') => reasons.push({ kind: 'bad', text, quote });
+  const out = (why) => ({ score: 0, band: 'weak', out: why, kinds: [], reasons: [] });
+
+  const c = countryOf(profile.country);
+  const L = wordsOf(c.code);
+  const title = cleanTitle(job.title);
+  const text = String(job.text || '');
+  if (job.pool || L.pool.test(fold(title))) return out('pool');
+  if (profile.never.words.some((w) => neverHit(title, w))) return out('word');
+  if (profile.never.companies.some((c) => fold(c) === fold(job.company))) return out('company');
+  if (profile.never.agencies && isAgency(job, c.code)) return out('agency');
+  if (c.code === 'br' && !profile.pcd && reservedForPcd(job)) return out('pcd');
+
+  // ---- the job itself
+  let cover = 0;
+  let term = '';
+  for (const t of searchTerms(profile)) {
+    const hit = Math.max(titleCoverage(t, title, c.code), 0.85 * Math.max(0, ...(job.jobs || []).map((j) => titleCoverage(t, j, c.code))));
+    if (hit > cover) { cover = hit; term = t; }
+  }
+  let titlePts = cover >= 0.88 ? 45 : cover >= 0.7 ? 38 : cover >= 0.5 ? 28 : cover >= 0.3 ? 14 : 0;
+  if (titlePts < 28 && text) {
+    const body = fold(text);
+    const inText = searchTerms(profile).find((t) => titleWords(t, c.code).some((w) => !L.generic.has(w)) && containsWord(body, t));
+    if (inText && titlePts < 20) { titlePts = 20; warn(tr`“${inText}” is in the ad, not in the title`); }
+  }
+  if (!titlePts) return out('title');
+  const kind = judgeKind(job, profile);
+  if (kind.out) return out(kind.out);
+  const place = judgePlace(job, profile);
+  if (place.out) return out(place.out);
+  if (titlePts >= 38) good(fold(term) === fold(title) ? tr('Exactly the job you named') : tr`Fits “${term}”`);
+  else if (titlePts === 28 || titlePts === 14) warn(tr`Only partly fits “${term}”`);
+
+  // ---- skills
+  const body = fold(text);
+  // At SAP every ad says "SAP": a skill that is also the employer's name proves nothing there.
+  const hits = profile.skills.filter((s) => (containsWord(body, s) || containsWord(fold(title), s)) && !containsWord(fold(job.company), s));
+  let skillPts = [0, 10, 16, 20, 23, 25][Math.min(5, hits.length)];
+  if (!profile.skills.length || !text) skillPts = Math.round(titlePts / 45 * 15);
+  else if (job.excerpt) skillPts = Math.max(skillPts, 10);
+  if (hits.length) {
+    const s = sentences(text).map((x) => ({ x, n: hits.filter((k) => containsWord(fold(x), k)).length })).sort((a, b) => b.n - a.n)[0];
+    const at = s && s.n ? Math.max(0, s.x.toLowerCase().indexOf(hits.find((k) => containsWord(fold(s.x), k)).toLowerCase())) : 0;
+    good(tr`${hits.slice(0, 4).join(', ') + (hits.length > 4 ? tr` and ${hits.length - 4} more` : '')}: on your list`, s && s.n ? quoteAt(s.x, at, at + 10) : '');
+  }
+
+  const age = ageDays(job.posted, now);
+  let score = titlePts + skillPts + place.points + kind.points + freshness(age);
+  let cap = 100;
+
+  // ---- languages
+  const musts = withoutWishes(text);
+  const asked = new Set();
+  const mine = new Map(profile.languages.map((l) => [l.code, levelRank(l.level)]));
+  if (mine.size && text) {
+    const home = c.language;
+    let homeNeed = null;
+    for (const code of new Set([home, 'en', ...Object.keys(LANG_WORD)])) {
+      const need = languageNeed(musts, code);
+      if (code === home) homeNeed = need;
+      if (!need || !need.rank) continue;
+      const have = mine.has(code) ? mine.get(code) || 4 : 0;
+      const gap = need.rank - have;
+      if (gap <= 0) continue;
+      if (!mine.has(code) && !need.named && code !== home && code !== 'en') continue;
+      if (need.or && ((mine.has(need.or) && (mine.get(need.or) || 4) >= need.rank) || asked.has(need.or))) continue;      // one of the two is enough
+      asked.add(code);
+      const lang = inline(tr(languageName(code)));
+      if (!need.named) { score -= gap >= 2 ? 16 : 6; warn(tr`${lang}: the ad names no exact level`, need.quote); }
+      else if (gap === 1) { score -= 12; warn(tr`${lang}: a little more than your ${LEVELS[have - 1] || tr('level')}`, need.quote); }
+      else { score -= 25; cap = Math.min(cap, 59); bad(tr`Asks for more ${lang} than you have`, need.quote); }
+    }
+    const own = mine.has(home) ? mine.get(home) || 4 : 0;
+    if (homeNeed && homeNeed.rank === 0) good(tr`No ${inline(tr(languageName(home)))} needed`, homeNeed.quote);
+    else if (!homeNeed && own < 4 && text.length > 300 && guessLang(text) === home) { score -= 10; warn(tr`The ad is written in ${inline(tr(languageName(home)))} and names no level`); }
+  }
+
+  // ---- experience, hours, visa
+  if (profile.years != null && profile.years < 4 && L.senior.test(title) && !L.senior.test(term)) { score -= 12; warn(tr('A senior role, going by the title')); }
+  else if (profile.years != null && profile.years < 2 && L.mid && L.mid.test(title)) { score -= 8; warn(tr('A mid-level role (pleno), going by the title')); }
+  if (profile.years != null && text) {
+    YEARS.lastIndex = 0;
+    let most = 0;
+    let quote = '';
+    for (const s of sentences(musts)) {
+      const hits = c.code === 'br' && !BRAG_PT.test(s) ? [...s.matchAll(YEARS_PT)].map((m) => Object.assign(m, { n: +(m[1] || m[2]) })) : [];
+      for (const m of [...s.matchAll(YEARS), ...hits]) {
+        const n = m.n || (m[1] ? +m[1] : 3);
+        if (n <= 15 && n > most && !PLUS.test(s)) { most = n; quote = quoteAt(s, m.index, m.index + m[0].length); }
+      }
+    }
+    const gap = most - profile.years;
+    if (gap >= 3) { score -= 22; cap = Math.min(cap, 64); bad(tr`Asks for about ${most} years of experience`, quote); }
+    else if (gap >= 1) { score -= 10; warn(most === 1 ? tr`Asks for about ${most} year of experience` : tr`Asks for about ${most} years of experience`, quote); }
+  }
+  if (profile.maxHours != null && text) {
+    const daily = c.code === 'br' ? first(DAILY_PT, text) : null;
+    const h = first(HOURS, text) || (c.code === 'br' ? first(HOURS_PT, text) : null) || daily;
+    const n = h ? +h.m[1] * (h === daily ? 5 : 1) : 0;
+    if (n > profile.maxHours && n <= 60) { score -= 18; warn(tr`${n} hours a week, your limit is ${profile.maxHours}`, h.quote); }
+  }
+  if (profile.education && text) {
+    const need = educationNeed(musts);
+    const have = educationRank(profile.education);
+    if (need && need.rank > have) {
+      if (need.rank === 5 && have === 4) { score -= 12; warn(tr('Asks for a postgraduate course'), need.quote); }
+      else { score -= 25; cap = Math.min(cap, 59); bad(need.rank >= 4 && have === 3 ? tr('Asks for a finished degree') : tr('Asks for more education than you have'), need.quote); }
+    }
+  }
+  if (c.code === 'br') {
+    const only = first(AFFIRM, title + '\n' + text);
+    if (profile.pcd && reservedForPcd(job)) good(tr('Reserved for people with disabilities (PcD)'));
+    else if (only && !/ou n[aã]o|sinalizad/i.test(only.quote)) warn(tr('Reserved for a group of people: check whether that includes you'), only.quote);
+  }
+  if (profile.needsVisa && text) {
+    const no = first(NO_VISA, text);
+    const yes = first(VISA_HELP, text);
+    if (no) { score -= 20; cap = Math.min(cap, 64); bad(tr('Seems to ask for an existing work permit'), no.quote); }
+    else if (yes) good(tr('Mentions help with a visa or relocation'), yes.quote);
+  }
+
+  if (place.unknown) warn(tr('The ad names no place that JobMech can measure'));
+  if (kind.open) warn(tr('Does not say what kind of job it is'));
+  if (!text && !job.detail) warn(tr('Judged by the title alone: read the ad'));
+  else if (job.excerpt) warn(tr('Judged from a short excerpt: read the full ad'));
+  score = Math.max(0, Math.min(cap, Math.round(score)));
+  return { score, band: bandOf(score), out: '', kinds: kind.kinds, near: place.note || '', reasons };
+}
+

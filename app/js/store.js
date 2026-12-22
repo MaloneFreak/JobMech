@@ -3,11 +3,14 @@
 //   profile.json       personal details
 //   photo.jpg          portrait
 //   memory.md          career story, verified facts and known gaps (human readable, the AI reads it too)
+//   writing-sample.md  a text the user wrote, so that the documents can follow their way of writing
 //   applications/*.json one file per application + index.json
 import { store as disk, secrets, app as hostApp } from './host.js';
 import { uid, isoDate, clone } from './util.js';
 import { normalizeLang } from './doclang.js';
 import { PROVIDERS } from './ai/providers.js';
+import { styleStats } from './style.js';
+import { tr } from './i18n.js';
 
 export const state = {
   info: { version: '', dev: false, dataDir: '', downloadsDir: '' },
@@ -15,6 +18,7 @@ export const state = {
   profile: null,
   photo: '',
   memory: { story: '', facts: [], gaps: [] },
+  sample: '',
   apps: [],
   migrated: null,
 };
@@ -28,7 +32,8 @@ export function defaultSettings() {
     version: 2,
     onboarded: false,
     theme: 'system',
-    ai: { provider: '', models: {}, endpoints: { ollama: 'http://127.0.0.1:11434', custom: 'http://127.0.0.1:1234/v1' }, humanize: true },
+    uiLanguage: '',          // '' follows Windows (i18n.js)
+    ai: { provider: '', models: {}, endpoints: { ollama: 'http://127.0.0.1:11434', custom: 'http://127.0.0.1:1234/v1' }, humanize: true, matchStyle: true },
     docs: { palette: 'navy', font: 'calibri', density: 'normal', enDash: false },
     memory: { autoSave: true },
     export: { lastDir: '' },
@@ -65,6 +70,7 @@ export async function init() {
   const pb = await disk.readBinary('photo.jpg');
   state.photo = pb ? 'data:image/jpeg;base64,' + pb : '';
   await reloadMemory();
+  await reloadSample();
   await loadIndex();
 }
 
@@ -171,8 +177,8 @@ export function serializeMemory() {
   const p = state.profile || {};
   const row = (k, v) => (v ? `- ${k}: ${v}\n` : '');
   let md = '# JobMech memory\n\n';
-  md += '> JobMech reads this file for every application, so you never have to explain yourself twice.\n';
-  md += '> You can edit it here or inside the app (Memory). Keep the "##" headings as they are.\n\n';
+  md += tr('> JobMech reads this file for every application, so you never have to explain yourself twice.\n');
+  md += tr('> You can edit it here or inside the app (Memory). Keep the "##" headings as they are.\n\n');
   md += `## ${SECTION.profile}\n`;
   md += row('Name', p.fullName) + row('Headline', p.headline) + row('Email', p.email) + row('Phone', p.phone)
     + row('Address', [p.street, p.postalCity].filter(Boolean).join(', ')) + row('Location', p.location)
@@ -286,21 +292,41 @@ export function memoryForAi() {
   return lines.join('\n');
 }
 
+// ---------------------------------------------------------------------------------- writing sample
+// Kept apart from memory.md on purpose: it shows how the user writes and is never a source of facts.
+
+export async function reloadSample() {
+  state.sample = ((await disk.read('writing-sample.md')) || '').replace(/\r\n?/g, '\n').trim();
+}
+
+export async function saveSample(text) {
+  state.sample = String(text || '').trim();
+  if (state.sample) await disk.write('writing-sample.md', state.sample + '\n');
+  else await disk.remove('writing-sample.md');
+  emit('sample');
+}
+
+/** The sample if the documents should follow it: switched on, and long enough to show a style. Otherwise ''. */
+export function activeSample() {
+  if (!state.sample || state.settings.ai.matchStyle === false) return '';
+  return styleStats(state.sample).enough ? state.sample : '';
+}
+
 // ---------------------------------------------------------------------------------- applications
 
 export const STATUSES = [
-  { id: 'draft', label: 'Draft', dot: '' },
-  { id: 'ready', label: 'Ready to send', dot: 'accent' },
-  { id: 'applied', label: 'Applied', dot: 'info' },
-  { id: 'interview', label: 'Interview', dot: 'warn' },
-  { id: 'offer', label: 'Offer', dot: 'ok' },
-  { id: 'rejected', label: 'Rejected', dot: 'bad' },
+  { id: 'draft', label: tr('Draft'), dot: '' },
+  { id: 'ready', label: tr('Ready to send'), dot: 'accent' },
+  { id: 'applied', label: tr('Applied'), dot: 'info' },
+  { id: 'interview', label: tr('Interview'), dot: 'warn' },
+  { id: 'offer', label: tr('Offer'), dot: 'ok' },
+  { id: 'rejected', label: tr('Rejected'), dot: 'bad' },
 ];
 export const statusOf = (id) => STATUSES.find((s) => s.id === id) || STATUSES[0];
 
 export function summarize(a) {
   return {
-    id: a.id, title: a.title || 'Untitled application', company: a.company || '', location: a.location || '',
+    id: a.id, title: a.title || tr('Untitled application'), company: a.company || '', location: a.location || '',
     country: a.country || 'XX', language: a.language || 'en', languageName: a.languageName || '',
     status: a.status || 'draft', createdAt: a.createdAt, updatedAt: a.updatedAt || a.createdAt,
     appliedAt: a.appliedAt || '', legacy: !!a.legacy, hasDocs: !!(a.cv && a.letter),

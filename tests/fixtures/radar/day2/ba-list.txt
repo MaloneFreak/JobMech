@@ -1,0 +1,24 @@
+{
+ "maxErgebnisse": 1,
+ "ergebnisliste": [
+  {
+   "referenznummer": "A-9",
+   "stellenangebotsTitel": "Werkstudent Reporting & Controlling",
+   "firma": "Fleet Beispiel GmbH",
+   "stellenangebotsart": "PRAKTIKUM_TRAINEE",
+   "datumErsteVeroeffentlichung": "{{ago:0}}",
+   "stellenlokationen": [
+    {
+     "adresse": {
+      "plz": "20095",
+      "ort": "Hamburg",
+      "land": "DEUTSCHLAND"
+     },
+     "breite": 53.55,
+     "laenge": 10.0
+    }
+   ],
+   "alleBerufe": []
+  }
+ ]
+}

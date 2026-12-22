@@ -96,6 +96,17 @@ const INTERVIEW = {
   watch: ['Auf die Frage nach SAP vorbereitet sein und nichts beschönigen', 'Pünktlich sein und die Unterlagen ausgedruckt mitbringen'],
 };
 
+// One word of the user's own that must win, one language code that does not exist, one skill named twice.
+const SEARCH = {
+  titles: ['Controlling', 'Financial analyst'], also: ['Controller', 'Finanzanalyst', 'Reporting', 'Accounting'],
+  skills: ['Excel', 'Power BI', 'SQL', 'DATEV', 'excel'], languages: [{ code: 'de', level: 'native' }, { code: 'en', level: 'C1' }, { code: 'xx', level: 'B1' }],
+  years: 2, types: ['student'], place: 'Hamburg', maxHours: 20, needsVisa: false, never: ['Vertrieb'],
+};
+const SEARCH_BR = {
+  titles: ['Enfermeira'], also: ['Enfermeiro', 'Enfermeiro assistencial', 'Registered nurse'], skills: ['Curativos', 'Excel'], languages: [{ code: 'pt', level: 'native' }, { code: 'en', level: 'B1' }],
+  years: 3, types: ['full'], place: 'Belo Horizonte', anywhere: false, maxHours: null, needsVisa: true, never: ['Vendas'], education: 'superior',
+};
+
 const between = (text, a, b) => {
   const i = text.indexOf(a);
   if (i < 0) return '';
@@ -103,14 +114,20 @@ const between = (text, a, b) => {
   return text.slice(i + a.length, j < 0 ? undefined : j).trim();
 };
 
+/** The latest requests, so that the tests can check what the AI is told. */
+export const requests = [];
+
 export function mockReply(o) {
   const task = o.task || '';
+  requests.push({ task, system: o.system || '', user: o.user || '' });
+  if (requests.length > 30) requests.shift();
   if (task === 'ping') return 'OK';
   if (task === 'digest') {
     const chunk = between(o.user, '"""\n', '\n"""');
     return chunk.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12).join('\n') || 'Distilled background.';
   }
   if (task === 'analysis') return JSON.stringify(ANALYSIS);
+  if (task === 'search') return JSON.stringify(/job search in Brazil/.test(o.system) ? SEARCH_BR : SEARCH);
   if (task === 'cv') return JSON.stringify(CV);
   if (task === 'letter') return JSON.stringify(LETTER);
   if (task === 'interview') return JSON.stringify(INTERVIEW);

@@ -1,6 +1,7 @@
 // Reads the text of attached files (old CVs, cover letters, notes): PDF via Mozilla's pdf.js,
 // Word .docx by unzipping it, plain text and Markdown directly. Nothing leaves the computer.
 import { unzip } from './util.js';
+import { tr } from './i18n.js';
 
 export const ACCEPT = '.pdf,.docx,.md,.markdown,.txt';
 const MAX = 20 * 1024 * 1024;
@@ -88,7 +89,7 @@ async function docxText(buf) {
   const read = async (n) => new TextDecoder().decode(await entries.get(n)());
   const parts = [];
   for (const n of names.filter((x) => /^word\/header\d*\.xml$/.test(x)).sort()) parts.push(wordXmlText(await read(n)));
-  if (!entries.has('word/document.xml')) throw new Error('This does not look like a Word document.');
+  if (!entries.has('word/document.xml')) throw new Error(tr('This does not look like a Word document.'));
   parts.push(wordXmlText(await read('word/document.xml')));
   for (const n of names.filter((x) => /^word\/footer\d*\.xml$/.test(x)).sort()) parts.push(wordXmlText(await read(n)));
   return parts.filter((p) => p.trim()).join('\n\n');
@@ -98,24 +99,24 @@ async function docxText(buf) {
 export async function extractText(file) {
   const name = file.name || 'file';
   const ext = (name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
-  if (file.size > MAX) throw new Error(`${name} is larger than 20 MB.`);
+  if (file.size > MAX) throw new Error(tr`${name} is larger than 20 MB.`);
   let text = '';
   let note = '';
   if (ext === '.pdf') {
     const r = await pdfText(await file.arrayBuffer());
     text = r.text;
-    if (text.replace(/\s/g, '').length < 40 * r.pages) note = 'This PDF has little or no selectable text. If it is a scan, paste the text instead.';
+    if (text.replace(/\s/g, '').length < 40 * r.pages) note = tr('This PDF has little or no selectable text. If it is a scan, paste the text instead.');
   } else if (ext === '.docx') {
     text = await docxText(await file.arrayBuffer());
   } else if (ext === '.md' || ext === '.markdown' || ext === '.txt') {
     text = await file.text();
   } else if (ext === '.doc') {
-    throw new Error(`${name} is an old Word format. Save it as .docx or PDF and attach it again.`);
+    throw new Error(tr`${name} is an old Word format. Save it as .docx or PDF and attach it again.`);
   } else {
-    throw new Error(`${name}: only PDF, Word (.docx), Markdown and text files can be read.`);
+    throw new Error(tr`${name}: only PDF, Word (.docx), Markdown and text files can be read.`);
   }
   text = text.replace(/\r\n?/g, '\n').replace(/­/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  if (!text) throw new Error(`No text could be read from ${name}.`);
+  if (!text) throw new Error(tr`No text could be read from ${name}.`);
   return { name, text, note };
 }
 
@@ -141,7 +142,7 @@ export function normalizePhoto(file) {
       URL.revokeObjectURL(url);
       resolve(c.toDataURL('image/jpeg', 0.92));
     };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That image could not be opened. Use a JPG or PNG file.')); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(tr('That image could not be opened. Use a JPG or PNG file.'))); };
     img.src = url;
   });
 }

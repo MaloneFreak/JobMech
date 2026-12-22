@@ -1,10 +1,11 @@
 // Runs the writing pipeline behind a progress dialog, and stores what the candidate told us in memory.
 import { h, ic, mount, clear } from '../ui.js';
 import { generateDocuments } from '../ai/pipeline.js';
-import { state, saveApp, addFacts, addGaps, saveMemory } from '../store.js';
+import { state, saveApp, addFacts, addGaps, saveMemory, activeSample } from '../store.js';
 import { isoDate } from '../util.js';
 import { country } from '../countries.js';
 import { langName } from '../doclang.js';
+import { tr, inline } from '../i18n.js';
 
 const readable = (t) => String(t || '').replace(/\\n/g, ' ').replace(/\\"/g, '”').replace(/["{}\[\]]/g, ' ').replace(/\s+:/g, ':').replace(/\s{2,}/g, ' ').slice(-420);
 
@@ -17,9 +18,9 @@ export function runGeneration(app) {
     const ct = country(app.country);
     const lang = app.language === 'other' ? app.languageName : langName(app.language);
     const steps = [
-      { id: 'cv', label: 'Writing your CV', sub: `${ct.name} format, in ${lang}` },
-      { id: 'letter', label: 'Writing your cover letter', sub: 'Matched to the posting, one page' },
-      { id: 'edit', label: 'Editing', sub: 'Human voice, and every claim checked against your material' },
+      { id: 'cv', label: tr('Writing your CV'), sub: tr`${tr(ct.name)} format, in ${inline(tr(lang))}` },
+      { id: 'letter', label: tr('Writing your cover letter'), sub: tr('Matched to the posting, one page') },
+      { id: 'edit', label: tr('Editing'), sub: tr`${activeSample() ? tr('Your writing style') : tr('Human voice')}, and every claim checked against your material` },
     ];
     const rows = {};
     const list = h('div.gen-steps');
@@ -34,9 +35,9 @@ export function runGeneration(app) {
     const live = h('div.livetext');
     const status = h('div.small.muted', { style: { minHeight: '18px', marginTop: '10px' } });
     const foot = h('div.modal-foot');
-    const title = h('div.h2', 'Writing your application');
+    const title = h('div.h2', tr('Writing your application'));
     const box = h('div.modal.wide', { style: { width: 'min(600px, 100%)' } },
-      h('div.modal-head', title, h('div.small.muted.mt-4', `${app.title}${app.company ? ' at ' + app.company : ''}`)),
+      h('div.modal-head', title, h('div.small.muted.mt-4', app.company ? tr`${app.title} at ${app.company}` : app.title)),
       h('div.modal-body', list, live, status),
       foot);
     const ov = h('div.overlay', box);
@@ -53,18 +54,18 @@ export function runGeneration(app) {
       clear(r.icEl);
       if (st === 'run') { r.icEl.appendChild(h('span.spinner', { style: { width: '12px', height: '12px' } })); r.started = performance.now(); }
       else if (st === 'done') { r.icEl.appendChild(ic('check', 12)); r.tm.textContent = r.started ? Math.round((performance.now() - r.started) / 1000) + ' s' : ''; }
-      else if (st === 'fail') { r.icEl.appendChild(ic('alert', 12)); r.sub.textContent = detail || 'Skipped'; }
-      else if (st === 'skip') { r.icEl.appendChild(ic('minus', 12)); r.sub.textContent = 'Turned off in Settings'; }
+      else if (st === 'fail') { r.icEl.appendChild(ic('alert', 12)); r.sub.textContent = detail || tr('Skipped'); }
+      else if (st === 'skip') { r.icEl.appendChild(ic('minus', 12)); r.sub.textContent = tr('Turned off in Settings'); }
     };
 
     const start = async () => {
       ctrl = new AbortController();
-      title.textContent = 'Writing your application';
+      title.textContent = tr('Writing your application');
       status.textContent = '';
       status.style.color = '';
       live.textContent = '';
       for (const s of steps) { rows[s.id].row.className = 'gs'; clear(rows[s.id].icEl); rows[s.id].tm.textContent = ''; rows[s.id].sub.textContent = rows[s.id].baseSub; }
-      mount(foot, h('button.btn', { onclick: () => { ctrl.abort(); } }, 'Cancel'));
+      mount(foot, h('button.btn', { onclick: () => { ctrl.abort(); } }, tr('Cancel')));
       timer = setInterval(() => {
         for (const s of steps) {
           const r = rows[s.id];
@@ -77,7 +78,7 @@ export function runGeneration(app) {
           signal: ctrl.signal,
           onStage: setRow,
           onDelta: (t) => { live.textContent = readable(t); status.textContent = ''; },
-          onStatus: (m) => { status.textContent = m === 'thinking' ? 'The model is thinking before it writes' : m; },
+          onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking before it writes') : m; },
         });
         if (app.status === 'draft') app.status = 'ready';
         await saveApp(app);
@@ -85,14 +86,14 @@ export function runGeneration(app) {
       } catch (e) {
         clearInterval(timer);
         if (e && e.name === 'AbortError') { close(false); return; }
-        for (const s of steps) if (rows[s.id].row.classList.contains('on')) setRow(s.id, 'fail', 'Stopped here');
-        title.textContent = 'The AI could not finish';
+        for (const s of steps) if (rows[s.id].row.classList.contains('on')) setRow(s.id, 'fail', tr('Stopped here'));
+        title.textContent = tr('The AI could not finish');
         live.textContent = '';
         status.textContent = e && e.message ? e.message : String(e);
         status.style.color = 'var(--bad)';
         mount(foot,
-          h('button.btn', { onclick: () => close(false) }, 'Close'),
-          h('button.btn.btn-primary', { onclick: start }, ic('refresh', 15), 'Try again'));
+          h('button.btn', { onclick: () => close(false) }, tr('Close')),
+          h('button.btn.btn-primary', { onclick: start }, ic('refresh', 15), tr('Try again')));
       }
     };
     start();

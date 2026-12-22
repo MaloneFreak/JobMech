@@ -1,4 +1,5 @@
 // Small shared helpers: ids, text, dates, base64 and a tiny ZIP reader/writer.
+import { tr, locale } from './i18n.js';
 
 export const uid = (p = 'id') => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -40,16 +41,16 @@ export function relTime(iso) {
   const t = new Date(iso).getTime();
   if (!t) return '';
   const s = Math.round((Date.now() - t) / 1000);
-  if (s < 60) return 'just now';
-  if (s < 3600) return Math.floor(s / 60) + ' min ago';
-  if (s < 86400) return Math.floor(s / 3600) + ' h ago';
-  if (s < 86400 * 7) return Math.floor(s / 86400) + ' d ago';
-  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (s < 60) return tr('just now');
+  if (s < 3600) return tr`${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return tr`${Math.floor(s / 3600)} h ago`;
+  if (s < 86400 * 7) return tr`${Math.floor(s / 86400)} d ago`;
+  return new Date(iso).toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export const shortDate = (iso) => {
   const d = new Date(iso);
-  return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return isNaN(d) ? '' : d.toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
 /** File-name safe ASCII: "João Gonçalves" -> "Joao_Goncalves", "Müller & Söhne" -> "Mueller_Soehne". */
@@ -164,7 +165,7 @@ export function unzip(u8) {
   for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) {
     if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
-  if (eocd < 0) throw new Error('This file is not a valid document archive.');
+  if (eocd < 0) throw new Error(tr('This file is not a valid document archive.'));
   const count = dv.getUint16(eocd + 10, true);
   let p = dv.getUint32(eocd + 16, true);
   const entries = new Map();
@@ -184,7 +185,7 @@ export function unzip(u8) {
       const data = u8.subarray(start, start + csize);
       if (method === 0) return data;
       if (method === 8) return pipe(data, new DecompressionStream('deflate-raw'));
-      throw new Error('Unsupported compression in archive.');
+      throw new Error(tr('Unsupported compression in archive.'));
     });
     p += 46 + nlen + xlen + clen;
   }

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<workzag-jobs>
+<position><id>501</id><office>Lübeck</office><name>Praktikum Controlling (m/w/d)</name><schedule>full-time</schedule><createdAt>{{ago:5}}</createdAt><jobDescriptions><jobDescription><name>Aufgaben</name><value><![CDATA[<ul><li>Berichte</li></ul>]]></value></jobDescription></jobDescriptions></position>
+</workzag-jobs>

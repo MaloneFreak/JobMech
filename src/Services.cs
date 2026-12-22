@@ -633,6 +633,12 @@ namespace JobMech
             {
                 secretValue = secrets.GetForHost(secretName, uri.Host);
                 if (secretValue == null) throw new UserException("No API key is saved for this provider yet. Add it in Settings.");
+
+                // Some services only take the key as part of the address. It may fill in a value of the query and nothing
+                // else, so a key can never decide which host is contacted.
+                int query = url.IndexOf('?');
+                if (query >= 0 && url.IndexOf("{{secret}}", query, StringComparison.Ordinal) >= 0)
+                    uri = new Uri(url.Substring(0, query) + url.Substring(query).Replace("{{secret}}", Uri.EscapeDataString(secretValue)));
             }
 
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(uri);

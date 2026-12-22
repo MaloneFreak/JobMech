@@ -1,0 +1,22 @@
+{
+ "jobs": [
+  {
+   "id": 21,
+   "title": "Enfermeiro Assistencial UTI",
+   "location": {
+    "name": "Belo Horizonte, Minas Gerais, Brazil"
+   },
+   "absolute_url": "https://boards.greenhouse.io/acme-brasil/jobs/21",
+   "first_published": "{{ago:2}}"
+  },
+  {
+   "id": 22,
+   "title": "Enfermeiro",
+   "location": {
+    "name": "Buenos Aires"
+   },
+   "absolute_url": "https://boards.greenhouse.io/acme-brasil/jobs/22",
+   "first_published": "{{ago:2}}"
+  }
+ ]
+}

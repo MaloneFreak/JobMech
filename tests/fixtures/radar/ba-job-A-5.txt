@@ -1,0 +1,3 @@
+{
+ "stellenangebotsBeschreibung": "Deine Aufgaben\n- Budgets planen\n- Abweichungen erklären\n\nDein Profil\n- Abgeschlossenes Studium\n- Erste Erfahrung als Werkstudent im Controlling\n\nEine Stelle in Vollzeit bei einem Unternehmen in Hamburg."
+}

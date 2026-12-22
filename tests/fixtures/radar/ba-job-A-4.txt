@@ -1,0 +1,3 @@
+{
+ "stellenangebotsBeschreibung": "Deine Aufgaben\n- Unterstützung im Controlling mit Excel\n\nDein Profil\n- Immatrikuliert an einer Hochschule\n- Gute Deutschkenntnisse\n\nWir sind ein Unternehmen aus München, dessen Team jeden Tag zusammen an seinen Zahlen arbeitet und sich gegenseitig hilft."
+}

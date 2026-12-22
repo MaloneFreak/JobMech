@@ -1,0 +1,11 @@
+{
+ "woOutput": {
+  "suchmodus": "PLZ",
+  "koordinaten": [
+   {
+    "lat": 53.55,
+    "lon": 10.0
+   }
+  ]
+ }
+}

@@ -38,6 +38,12 @@ namespace JobMech
         [DllImport("shell32.dll")]
         private static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string appId);
 
+        /// <summary>For the few messages that appear before the page is there. All others are translated by app\js\i18n.</summary>
+        internal static string Say(string english, string portuguese)
+        {
+            return System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "pt" ? portuguese : english;
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -94,7 +100,8 @@ namespace JobMech
 
             if (!Directory.Exists(AppDir) || !File.Exists(Path.Combine(AppDir, "index.html")))
             {
-                MessageBox.Show("JobMech could not find its \"app\" folder next to JobMech.exe.\n\nKeep JobMech.exe, the app folder and the three DLL files together.",
+                MessageBox.Show(Say("JobMech could not find its \"app\" folder next to JobMech.exe.\n\nKeep JobMech.exe, the app folder and the three DLL files together.",
+                    "O JobMech n\u00E3o encontrou a pasta \"app\" ao lado do JobMech.exe.\n\nDeixe o JobMech.exe, a pasta app e os tr\u00EAs arquivos DLL juntos."),
                     "JobMech", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 2;
             }

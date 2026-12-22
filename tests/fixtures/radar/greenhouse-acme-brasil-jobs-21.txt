@@ -1,0 +1,4 @@
+{
+ "id": 21,
+ "content": "&lt;p&gt;Realizar curativos e cuidados na UTI. Registrar os indicadores em Excel.&lt;/p&gt;&lt;p&gt;Ensino superior completo em Enfermagem.&lt;/p&gt;"
+}

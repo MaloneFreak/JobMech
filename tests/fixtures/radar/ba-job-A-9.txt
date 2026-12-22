@@ -1,0 +1,3 @@
+{
+ "stellenangebotsBeschreibung": "Your tasks\n- Build monthly reports in Excel and Power BI\n- Support the controlling team with budgets\n\nYour profile\n- Enrolled student\n- Fluent English, no German required\n\nWe are a company from Hamburg with a team that works in English every day and helps each other out."
+}

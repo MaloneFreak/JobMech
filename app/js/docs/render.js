@@ -5,6 +5,7 @@ import { country, family, paper } from '../countries.js';
 import { labels, period, letterDateLine, shortDocDate, localeFor } from '../doclang.js';
 import { palette, font, density } from '../palettes.js';
 import { state } from '../store.js';
+import { tr } from '../i18n.js';
 
 /**
  * Sheets are laid out at four times their real size and scaled back down for display and print.
@@ -316,7 +317,7 @@ function buildCv(c, variant) {
   const lay = c.fam.layout;
   const secs = sections(c);
   const { p, cv, L, E } = c;
-  const name = div('d-name', p.fullName || 'Your name');
+  const name = div('d-name', p.fullName || tr('Your name'));
   const headline = cv.headline ? div('d-headline', cv.headline, E('cv.headline')) : null;
 
   if (lay === 'tabular') {
@@ -397,7 +398,7 @@ function buildLetter(c) {
   const { p, letter: lt, L, E, app } = c;
   const fmt = c.fam.letter;
   const head = div('lt-head');
-  add(head, div('lt-name', p.fullName || 'Your name'));
+  add(head, div('lt-name', p.fullName || tr('Your name')));
   const items = contactItems(c, true, true);
   if (fmt === 'fr') { const ct = div('lt-contact'); for (const it of items) add(ct, add(div(), linked(it))); head.appendChild(ct); }
   else head.appendChild(joinInline(div('lt-contact'), items));

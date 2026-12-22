@@ -1,0 +1,31 @@
+{
+ "jobs": [
+  {
+   "id": 11,
+   "title": "Working Student Controlling & Planning",
+   "location": {
+    "name": "Hamburg, Germany"
+   },
+   "absolute_url": "https://boards.greenhouse.io/acme-energy/jobs/11",
+   "first_published": "{{ago:40}}"
+  },
+  {
+   "id": 12,
+   "title": "Working Student Controlling",
+   "location": {
+    "name": "Salem, United States"
+   },
+   "absolute_url": "https://boards.greenhouse.io/acme-energy/jobs/12",
+   "first_published": "{{ago:2}}"
+  },
+  {
+   "id": 13,
+   "title": "Senior Software Engineer",
+   "location": {
+    "name": "Hamburg, Germany"
+   },
+   "absolute_url": "https://boards.greenhouse.io/acme-energy/jobs/13",
+   "first_published": "{{ago:2}}"
+  }
+ ]
+}

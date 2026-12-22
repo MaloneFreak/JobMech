@@ -1,0 +1,13 @@
+{
+ "jobs": [
+  {
+   "id": 13,
+   "title": "Senior Software Engineer",
+   "location": {
+    "name": "Hamburg, Germany"
+   },
+   "absolute_url": "https://boards.greenhouse.io/acme-energy/jobs/13",
+   "first_published": "{{ago:4}}"
+  }
+ ]
+}
