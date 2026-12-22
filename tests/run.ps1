@@ -30,10 +30,10 @@ function Check([string]$name, $pass, $info = '') {
 function Cdp([string]$expr) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\cdp.ps1" -Port $Port -Expr $expr
 }
-function Run-Suite([string]$file) {
+function Run-Suite([string]$file, [string[]]$size = @()) {
   $name = [IO.Path]::GetFileNameWithoutExtension($file)
   if ($Only -and $name -notlike "*$Only*") { return }
-  $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\cdp.ps1" -Port $Port -Prelude "$here\lib\prelude.js" -File $file
+  $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\cdp.ps1" -Port $Port -Prelude "$here\lib\prelude.js" -File $file @size
   if ($LASTEXITCODE -ne 0 -or -not $out) { Check "$name ran" $false 'the suite could not be evaluated'; return }
   $r = ($out | Out-String) | ConvertFrom-Json
   $script:total += $r.total
@@ -108,7 +108,8 @@ try {
     Cdp $switch.Replace('LANGUAGE', $portuguese) | Out-Null
     $state = Cdp $ready.Replace('LANGUAGE', 'pt-BR').Replace('WORD', 'Candidaturas')
     Check 'choosing Portuguese in the settings changes the screens' ($state -eq 'pt-BR|true') $state
-    Run-Suite "$here\suites\16-portuguese.js"
+    # Portuguese needs more room than English, so this suite sees the smallest window JobMech allows.
+    Run-Suite "$here\suites\16-portuguese.js" @('-Width', '1024', '-Height', '640')
     Cdp $switch.Replace('LANGUAGE', 'English') | Out-Null
     $state = Cdp $ready.Replace('LANGUAGE', 'en-GB').Replace('WORD', 'Applications')
     Check 'and English brings them back' ($state -eq 'en-GB|true') $state

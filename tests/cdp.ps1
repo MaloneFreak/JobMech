@@ -11,6 +11,8 @@ param(
   [string]$Expr,
   [string]$File,
   [string]$Prelude,
+  [int]$Width = 0,          # with -Height: pretend the window has this size while the script runs
+  [int]$Height = 0,
   [string]$Shot,
   [int]$TimeoutSec = 180
 )
@@ -59,6 +61,7 @@ function Invoke-Cdp([string]$method, $params) {
 $script:seq = 0
 
 try {
+  if ($Width -and $Height) { [void](Invoke-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = $Width; height = $Height; deviceScaleFactor = 1; mobile = $false }) }
   if ($Shot) {
     $r = Invoke-Cdp 'Page.captureScreenshot' @{ format = 'png' }
     if ($r.ContainsKey('error')) { throw $r['error']['message'] }

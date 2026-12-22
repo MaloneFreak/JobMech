@@ -122,6 +122,8 @@ T.run('16-portuguese', async () => {
   const guide = (await mod('views/onboarding.js')).run({ refreshAi() {} });
   ok('the guide offers both languages on its first page', await waitFor(() => $('.onb .onb-lang') && /English/.test($('.onb-lang').textContent) && /Português/.test($('.onb-lang').textContent)));
   look('guide 1');
+  const middle = (el) => { const r = el.getBoundingClientRect(); return Math.round(r.top + r.height / 2); };
+  eq('its buttons share one line, also in the smallest window', new Set($$('.onb-foot button').map(middle)).size, 1);
   btn(tr('I already have JobMech data')).click();
   await waitFor(() => $('.overlay'));
   look('bring data over');
