@@ -126,7 +126,8 @@ T.run('15-radar-brazil', async () => {
   const c1 = card('Enfermeiro Assistencial UTI');
   ok('the card shows pay, deadline and kind of job', c1 && /R\$ 4\.079,61\/mês/.test(c1.textContent) && /Apply by \d/.test(c1.textContent) && /Employee \(CLT\)/.test(c1.textContent) && /also on Gupy/.test(c1.textContent), c1 && c1.textContent);
   const log = (await asked()).filter((x) => /\/gupy /.test(x));
-  const q = JSON.parse(log[0].slice(log[0].indexOf('{'))).params;
+  // one question for each name of the job, several at a time, so they arrive in any order
+  const q = log.map((x) => JSON.parse(x.slice(x.indexOf('{'))).params).find((x) => x.arguments.term === 'Enfermeira') || { arguments: {} };
   eq('Gupy is asked for the job, the towns around and the kind of job', [q.name, q.arguments.term, /^Belo Horizonte,.*Contagem/.test(q.arguments.city), /Rio de Janeiro/.test(q.arguments.city), /vacancy_type_effective/.test(q.arguments.jobTypes), /internship/.test(q.arguments.jobTypes)], ['search_jobs', 'Enfermeira', true, false, true, false]);
   ok('and learns nothing about the person', !log.some((x) => /lena|brandt|excel|curativos|superior|vendas/i.test(x)), log[0]);
 
