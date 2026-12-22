@@ -30,6 +30,16 @@ function Check([string]$name, $pass, $info = '') {
 function Cdp([string]$expr) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\cdp.ps1" -Port $Port -Expr $expr
 }
+# For scripts that wait for the page: when it loads (again) in that very moment the script is lost with it, and the
+# answer is empty. Then ask once more.
+function Cdp-Wait([string]$expr) {
+  for ($i = 0; $i -lt 5; $i++) {
+    $answer = Cdp $expr
+    if ($answer) { return $answer }
+    Start-Sleep -Milliseconds 500
+  }
+  return ''
+}
 function Run-Suite([string]$file, [string[]]$size = @()) {
   $name = [IO.Path]::GetFileNameWithoutExtension($file)
   if ($Only -and $name -notlike "*$Only*") { return }
@@ -47,7 +57,7 @@ function Run-Suite([string]$file, [string[]]$size = @()) {
 }
 function Start-App([string]$dataDir) {
   $p = Start-Process "$work\stage\JobMech\JobMech.exe" -ArgumentList "`"--data-dir=$dataDir`"", "--debug-port=$Port" -PassThru
-  $state = Cdp "(async()=>{for(let i=0;i<300&&!window.__jobmechReady&&!document.querySelector('.onb');i++)await new Promise(r=>setTimeout(r,100));return String(window.__jobmechReady||(document.querySelector('.onb')?'first-run':'timeout'))})()"
+  $state = Cdp-Wait "(async()=>{for(let i=0;i<300&&!window.__jobmechReady&&!document.querySelector('.onb');i++)await new Promise(r=>setTimeout(r,100));return String(window.__jobmechReady||(document.querySelector('.onb')?'first-run':'timeout'))})()"
   if ($state -ne 'true' -and $state -ne 'first-run') { throw "JobMech did not start: $state" }
   return $p
 }
@@ -106,12 +116,12 @@ try {
     $ready = "(async()=>{for(let i=0;i<150&&!(window.__jobmechReady&&document.documentElement.lang==='LANGUAGE');i++)await new Promise(r=>setTimeout(r,100));window.__fakeAiPort=$($Port + 1);return document.documentElement.lang+'|'+document.querySelector('.nav').textContent.includes('WORD')})()"
     $portuguese = 'Portugu' + [char]0xEA + 's (Brasil)'
     Cdp $switch.Replace('LANGUAGE', $portuguese) | Out-Null
-    $state = Cdp $ready.Replace('LANGUAGE', 'pt-BR').Replace('WORD', 'Candidaturas')
+    $state = Cdp-Wait $ready.Replace('LANGUAGE', 'pt-BR').Replace('WORD', 'Candidaturas')
     Check 'choosing Portuguese in the settings changes the screens' ($state -eq 'pt-BR|true') $state
     # Portuguese needs more room than English, so this suite sees the smallest window JobMech allows.
     Run-Suite "$here\suites\16-portuguese.js" @('-Width', '1024', '-Height', '640')
     Cdp $switch.Replace('LANGUAGE', 'English') | Out-Null
-    $state = Cdp $ready.Replace('LANGUAGE', 'en-GB').Replace('WORD', 'Applications')
+    $state = Cdp-Wait $ready.Replace('LANGUAGE', 'en-GB').Replace('WORD', 'Applications')
     Check 'and English brings them back' ($state -eq 'en-GB|true') $state
 
     # Problems the program itself reports are written in src\*.cs and translated on the page.
