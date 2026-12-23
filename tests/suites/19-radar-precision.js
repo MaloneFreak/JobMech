@@ -4,9 +4,11 @@ T.run('19-radar-precision', async () => {
   const { ok, eq, waitFor, $, $$, byText, mod } = T;
   const main = await mod('main.js');
   const host = await mod('host.js');
+  const store = await mod('store.js');
   const u = await mod('util.js');
   const text = await mod('radar/text.js');
   const prof = await mod('radar/profile.js');
+  const places = await mod('radar/places.js');
   const match = await mod('radar/match.js');
   const grades = await mod('radar/grades.js');
   const engine = await mod('radar/engine.js');
@@ -112,6 +114,49 @@ T.run('19-radar-precision', async () => {
   const proposal = await pipeline.proposeSearch('Career level: Entry level', { country: 'br' });
   ok('the AI is asked for the levels', /"levels"/.test(requests.find((r) => r.task === 'search').user) && Array.isArray(proposal.levels));
   eq('and only known ones are taken over', [prof.applyProposal({ country: 'br' }, proposal).levels, prof.applyProposal({ country: 'br', levels: ['senior'] }, proposal).levels], [['entry', 'mid'], ['senior']]);
+
+  // ---------------------------------------------------------------- filling in a search from the CV and the memory
+  const { readBackground, wentFor, screened } = await mod('radar/fill.js');
+  const st = store.state;
+  const kept = { apps: st.apps, memory: st.memory, profile: st.profile };
+  eq('the town and the languages come from the personal details, the town only for its own country', ['de', 'br'].map((c) => prof.fromDetails(c, { postalCity: '30140-071 Belo Horizonte - MG', location: 'Brazil', languages: 'Português nativo, inglês B2' })),
+    [{ languages: [{ code: 'pt', level: 'native' }, { code: 'en', level: 'B2' }], places: [] }, { languages: [{ code: 'pt', level: 'native' }, { code: 'en', level: 'B2' }], places: [{ name: 'Belo Horizonte - MG', km: 30 }] }]);
+  const mine = { country: 'br', titles: ['Enfermeira'], also: ['Enfermeiro'], levels: ['senior'], types: ['pj'], places: [{ name: 'Campinas - SP', km: 20 }], languages: [{ code: 'en', level: '' }], skills: ['Triagem'], years: 9, maxHours: 30, needsVisa: false, education: 'pos', pcd: true, never: { words: ['plantão'], companies: ['Hospital X'], agencies: true }, follow: ['https://jobs.lever.co/acme'] };
+  const idea = { titles: ['Analista de qualidade', 'Enfermeira'], also: ['Quality analyst'], levels: ['entry'], types: ['full'], place: 'Belo Horizonte', anywhere: true, languages: [{ code: 'en', level: 'A2' }, { code: 'es', level: 'B1' }], skills: ['Excel'], years: 2, education: 'superior', never: ['Vendas'] };
+  const own = { languages: [{ code: 'en', level: 'C1' }], places: [{ name: 'Recife - PE', km: 30 }] };
+  const f1 = prof.fillIn(mine, idea, { own });
+  eq('only the gaps are filled', [f1.titles, f1.also, f1.levels, f1.types, f1.places.map((x) => x.name), f1.anywhere, f1.languages, f1.skills, f1.years, f1.maxHours, f1.education],
+    [['Enfermeira'], ['Enfermeiro', 'Quality analyst'], ['senior'], ['pj'], ['Campinas - SP'], false, [{ code: 'en', level: 'C1' }, { code: 'es', level: 'B1' }], ['Triagem', 'Excel'], 9, 30, 'pos']);
+  const f2 = prof.fillIn(mine, idea, { own, redo: true });
+  eq('proposed anew, the job and the person change; place, hours and what is never wanted stay', [f2.titles, f2.also, f2.levels, f2.types, f2.places.map((x) => x.name), f2.anywhere, f2.skills, f2.years, f2.maxHours, f2.education, f2.pcd, f2.never, f2.follow],
+    [['Analista de qualidade', 'Enfermeira'], ['Quality analyst'], ['entry'], ['full'], ['Campinas - SP'], false, ['Excel'], 2, 30, 'superior', true, { words: ['plantão', 'Vendas'], companies: ['Hospital X'], agencies: true }, ['https://jobs.lever.co/acme']]);
+  const f3 = prof.fillIn(mine, { titles: [] }, { redo: true });
+  eq('a proposal with nothing in it takes nothing away', prof.whatChanged(prof.normalizeProfile(mine), f3), { added: [], gone: [] });
+  eq('somebody who only wants remote jobs gets no town', prof.fillIn({ country: 'br', titles: ['Designer'], remote: true }, idea, { own }).places, []);
+  eq('a skill the memory lists as a gap stays out, unless the CV shows it', screened({ skills: ['Jira', 'Excel', 'SQL'] }, { story: 'Relatórios em Excel.', gaps: ['No experience with Jira', 'Has not built Excel macros'] }).skills, ['Excel', 'SQL']);
+  eq('what she lacks or went for is nothing to avoid, what she wrote is', screened({ never: ['pediatria', 'Motorista', 'Vendas', 'hemodiálise'] }, { gaps: ['Sem experiência em pediatria', 'Nunca fez hemodiálise'] }, { went: ['Motorista de ambulância'], wishes: 'Nada de vendas nem hemodiálise' }).never, ['Vendas', 'hemodiálise']);
+  eq('German towns are known by their Portuguese names too', ['Munique', 'Colônia', 'Berlim', 'Hamburgo', 'Frankfurt', 'Hanôver'].map((x) => (places.findTown(x) || {}).name), ['München', 'Köln', 'Berlin', 'Hamburg', 'Frankfurt am Main', 'Hannover']);
+  eq('what changed is told field by field', prof.whatChanged(prof.normalizeProfile(mine), f2).added.map((x) => x.label), ['Jobs you want', 'Other names', 'Career level', 'Kind of job', 'Languages', 'Skills', 'Years of experience in these jobs', 'Education', 'Words to avoid']);
+
+  const app = (title, country, day) => ({ title, country, createdAt: `2026-01-${day}T00:00:00.000Z` });
+  st.apps = [app('Enfermeiro(a) Trainee', 'BR', '03'), app('Nurse (m/f/d)', 'DE', '04'), app('Untitled application', 'BR', '05'), app('Analista de Qualidade', 'BR', '06')];
+  engine.radar.all.br.jobs = [{ id: 's1', title: 'Auditora de enfermagem', status: 'saved', appId: '', foundAt: '2026-01-07T00:00:00.000Z' }, { id: 's2', title: 'Motorista', status: 'new', appId: '', foundAt: '2026-01-08T00:00:00.000Z' }];
+  eq('the jobs she went for in this country count, the latest first', wentFor('br').slice(0, 2), ['Auditora de enfermagem', 'Analista de Qualidade']);
+  requests.length = 0;
+  const fill = await readBackground({ country: 'br', titles: ['Enfermeira'], wishes: 'Nada de plantão noturno' });
+  const told = requests.filter((r) => r.task === 'search');
+  ok('the AI reads the wishes, the memory and the jobs she went for, in one request', told.length === 1 && /Nada de plantão noturno/.test(told[0].user) && /- Auditora de enfermagem\n- Analista de Qualidade/.test(told[0].user) && !/Motorista|Untitled/.test(told[0].user) && /KNOWN GAPS/.test(told[0].user), told[0] && told[0].user.slice(0, 1500));
+  ok('and says why it proposes this', /nurse for three years/.test(fill.why) && !fill.lack, fill);
+  requests.length = 0;
+  await readBackground({ country: 'br', titles: ['Motorista'], levels: ['lead'], wishes: 'Nada de vendas' }, { redo: true });
+  ok('anew means that the old jobs are not passed on as wishes', !/Motorista|Career level: /.test(requests[0].user) && /Nada de vendas/.test(requests[0].user));
+  st.apps = []; engine.radar.all.br.jobs = [];
+  st.memory = { story: '', facts: [], gaps: [] };
+  st.profile = { ...kept.profile, languages: 'Português nativo', postalCity: 'Recife - PE' };
+  requests.length = 0;
+  const bare = await readBackground({ country: 'br' });
+  eq('with nothing to read the AI is not asked, and the personal details are used all the same', [requests.length, /Add your CV/.test(bare.lack), bare.onto({ country: 'br' }).places.map((x) => x.name), bare.onto({ country: 'br' }).languages], [0, true, ['Recife - PE'], [{ code: 'pt', level: 'native' }]]);
+  Object.assign(st, kept);
 
   await host.store.remove('radar-jobs-br.json');
   if (real) await host.store.writeJson('radar.json', real); else await host.store.remove('radar.json');

@@ -3,15 +3,14 @@ import { state, saveMemory } from '../store.js';
 import { h, ic, mount, clear, toast, field, switchEl, busy } from '../ui.js';
 import { app as hostApp } from '../host.js';
 import { storyEditor } from './parts.js';
-import { readiness } from '../ai/client.js';
-import { proposeSearch } from '../ai/pipeline.js';
 import * as engine from '../radar/engine.js';
+import { readBackground } from '../radar/fill.js';
 import { SOURCES, aboutSource } from '../radar/sources.js';
 import { boardFromUrl } from '../radar/companies.js';
 import { townNames } from '../radar/places.js';
 import { COUNTRIES, CODES, EDUCATION, countryOf } from '../radar/countries.js';
-import { GRADES, gradeLabel } from '../radar/grades.js';
-import { typesOf, LANGUAGES, LEVELS, typeLabel, normalizeProfile, applyProposal, parseLanguages, missing, saveKey, removeKey, keyInfo } from '../radar/profile.js';
+import { GRADES } from '../radar/grades.js';
+import { typesOf, LANGUAGES, LEVELS, normalizeProfile, fromDetails, whatChanged, missing, saveKey, removeKey, keyInfo } from '../radar/profile.js';
 import { tr } from '../i18n.js';
 
 const { radar } = engine;
@@ -202,6 +201,70 @@ function searchForm(p) {
   };
 }
 
+/** The form with a card above it that fills it in from the CV and the memory. `done`: what has just been filled in. */
+function liveForm(p, { ask = false, done = null, shell }) {
+  const land = countryOf(p.country);
+  const place = h('div');
+  let form = null;
+  const note = ask ? h('textarea.textarea.selectable', { rows: 2, placeholder: land.ui.wishes, 'aria-label': tr('Anything else that matters?') }) : null;
+  if (note) note.value = p.wishes;
+  const get = () => normalizeProfile({ ...form.get(), ...(note ? { wishes: note.value } : {}) });
+  const set = (next) => { form = searchForm(next); mount(place, form.el); if (note) note.value = next.wishes; };
+  set(p);
+
+  let ctrl = null;
+  const status = h('div.small.muted.grow.ellipsis', { role: 'status' });
+  const result = h('div');
+  const buttons = h('div.row.wrap');
+  const report = ({ before, after, why = '', lack = '', setup = false }) => {
+    const { added, gone } = whatChanged(before, after);
+    const undo = h('button.btn.btn-sm', { onclick: () => { set(before); clear(result); draw(); } }, ic('undo', 14), tr('Undo'));
+    const news = added.length || gone.length;
+    mount(result, h('div.notice' + (lack ? '.warn' : news ? '.ok' : ''), { id: 'radar-filled' }, ic(lack ? 'alert' : news ? 'check' : 'info', 16), h('div.col.gap-4.grow',
+      lack ? h('div', tr`${lack} You can fill in the search by hand.`, news ? ' ' + tr('Only your personal details were used.') : '') : h('b', news ? tr('Filled in. Check it before you save.') : tr('Nothing to add: the search already covers what your CV and memory show.')),
+      why && news ? h('div.why', why) : null,
+      added.map((x) => h('div', h('b', x.label + ': '), x.items.join(', '))),
+      gone.length ? h('div', h('b', tr('Taken out: ')), gone.join(', ')) : null,
+      h('div.row.mt-4', news ? undo : null, setup ? h('button.btn.btn-sm', { onclick: () => shell.navigate('settings', { tab: 'ai' }) }, tr('Open Settings')) : null))));
+  };
+  const run = async (btn, redo) => {
+    const mine = new AbortController();
+    ctrl = mine;
+    clear(result);
+    busy(btn, true, tr(' Reading your background'));
+    for (const b of buttons.children) if (b !== btn) b.disabled = true;
+    buttons.appendChild(h('button.btn.btn-ghost', { onclick: () => mine.abort() }, tr('Cancel')));
+    try {
+      const fill = await readBackground(get(), { redo, signal: mine.signal, onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; } });
+      if (mine.signal.aborted) return;
+      const before = get();                                    // with what was typed while the AI was reading
+      const after = fill.onto(before);
+      set(after);
+      report({ before, after, ...fill });
+    } catch (e) {
+      if (!mine.signal.aborted) toast(tr`The AI could not read your background: ${e.message || e} You can fill in the search by hand.`, { type: 'bad' });
+    } finally {
+      if (ctrl === mine) ctrl = null;
+      status.textContent = '';
+      draw();
+    }
+  };
+  function draw() {
+    const some = get().titles.length > 0;
+    const button = (cls, icon, label, redo) => { const b = h('button.btn' + cls, ic(icon, 16), label); b.addEventListener('click', () => run(b, redo)); return b; };
+    mount(buttons, button('', 'sparkles', some ? tr('Fill in what is missing') : tr('Fill in the search'), false), some ? button('.btn-ghost', 'refresh', tr('Propose everything anew'), true) : null);
+  }
+  draw();
+  if (done) report(done);
+  const card = h('section.card.card-pad.col.gap-12', { id: 'radar-fill' },
+    h('div', h('div.h2', tr('Fill in from your CV and memory')),
+      h('div.small.muted.mt-4', tr('Your AI engine reads your CV, the facts in the memory and the jobs you applied for or saved, and completes the search. That takes one request.'))),
+    note ? field(tr('Anything else that matters?'), note, land.visa ? tr('Your own words, in any language: languages, hours, visa, what you do not want.') : tr('Your own words, in any language: languages, hours, education, what you do not want.')) : null,
+    h('div.row', buttons, status), result,
+    h('div.tiny.muted', tr('What you entered stays. "Propose everything anew" replaces jobs, levels, skills and experience, but not the place, the words to avoid and the job boards.')));
+  return { el: h('div.col.gap-16', card, place), get, stop: () => { if (ctrl) ctrl.abort(); } };
+}
+
 /** Saves the form. Returns false, with a message on the screen, when something is missing. */
 async function store(form, btn) {
   const next = form.get();
@@ -214,7 +277,7 @@ async function store(form, btn) {
 // ---------------------------------------------------------------------------------- edit
 
 export async function editView(root, shell, to = '') {
-  const form = searchForm(radar.profile);
+  const form = liveForm(radar.profile, { ask: true, shell });
   const save = h('button.btn.btn-accent', ic('search', 16), tr('Save and search'));
   save.addEventListener('click', async () => { if (await store(form, save)) shell.navigate('radar', { search: true }); });
   mount(root,
@@ -223,7 +286,7 @@ export async function editView(root, shell, to = '') {
     h('div.actionbar', h('button.btn.btn-ghost', { onclick: () => shell.navigate('radar') }, tr('Cancel')), h('div.grow'), save));
   const target = to && root.querySelector('#radar-' + to);
   if (target) target.scrollIntoView({ block: 'start' });
-  return () => clear(root);
+  return () => { form.stop(); clear(root); };
 }
 
 // ---------------------------------------------------------------------------------- first time, in three steps
@@ -231,7 +294,11 @@ export async function editView(root, shell, to = '') {
 export async function setupView(root, shell) {
   let step = 0;
   let p = engine.starter(radar.country);
-  if (!p.languages.length) p.languages = parseLanguages(state.profile.languages);
+  const own = fromDetails(p.country, state.profile);
+  if (!p.languages.length) p.languages = own.languages;
+  if (!p.places.length && !p.anywhere && !p.remote) p.places = own.places;
+  let filled = null;                                           // what the AI has just put into the search, for the last step
+  let form = null;
   let busyCtrl = null;
   let closed = false;
   const names = [tr('Your CV'), tr('What you want'), tr('Check')];
@@ -243,7 +310,7 @@ export async function setupView(root, shell) {
     h('div.actionbar', actions));
   const back = (n) => h('button.btn.btn-ghost', { onclick: () => { if (busyCtrl) busyCtrl.abort(); go(n); } }, ic('arrowLeft', 16), tr('Back'));
   const others = () => engine.active().filter((c) => c !== radar.country);
-  const go = (n) => { step = n; [cv, wishes, check][n](); };
+  const go = (n) => { if (form) form.stop(); form = null; step = n; [cv, wishes, check][n](); };
 
   function cv() {
     const known = (state.memory.story || '').trim().length >= 80;
@@ -283,25 +350,23 @@ export async function setupView(root, shell) {
     const next = h('button.btn.btn-accent', tr('Continue'), ic('arrowRight', 16));
     const skip = h('button.btn.btn-ghost.hidden', tr('Continue without AI'));
     const collect = () => { p = normalizeProfile({ ...p, titles: titles.get(), levels: levels.get(), types: types.get(), ...where.get(), wishes: note.value }); };
-    skip.addEventListener('click', () => { if (busyCtrl) busyCtrl.abort(); collect(); go(2); });
+    skip.addEventListener('click', () => { if (busyCtrl) busyCtrl.abort(); collect(); filled = null; go(2); });
     next.addEventListener('click', async () => {
       collect();
-      const ready = await readiness();
-      const material = (state.memory.story || '').trim().length >= 80 || p.wishes || p.titles.length;
-      if (!ready.ok || !material) { if (!ready.ok) toast(tr`${ready.reason} You can fill in the search by hand.`, { type: 'info' }); go(2); return; }
       const ctrl = new AbortController();
       busyCtrl = ctrl;
+      filled = null;
       busy(next, true, tr(' Reading your background'));
       skip.classList.remove('hidden');
       try {
-        const said = [p.titles.length ? 'Jobs: ' + p.titles.join(', ') : '', p.levels.length ? 'Career level: ' + p.levels.map(gradeLabel).join(', ') : '', p.types.length ? 'Kind of job: ' + p.types.map((t) => typeLabel(t, land.code)).join(', ') : '',
-          p.places.length ? 'Place: ' + p.places.map((x) => x.name).join(', ') : '', p.anywhere ? `Anywhere in ${land.name}, I would move` : '', p.remote ? 'Remote jobs too' : '', p.wishes].filter(Boolean).join('\n');
-        const o = await proposeSearch(said, { country: land.code, signal: ctrl.signal, onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; } });
+        const fill = await readBackground(p, { signal: ctrl.signal, onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; } });
         if (closed || ctrl.signal.aborted) return;
-        p = applyProposal(p, o);
+        const before = p;
+        p = fill.onto(before);
+        filled = { before, after: p, ...fill };
         go(2);
       } catch (e) {
-        if (closed || (e && e.name === 'AbortError')) return;
+        if (closed || ctrl.signal.aborted) return;
         toast(tr`The AI could not read your background: ${e.message || e} You can fill in the search by hand.`, { type: 'bad' });
         go(2);
       } finally { busyCtrl = null; }
@@ -317,13 +382,13 @@ export async function setupView(root, shell) {
   }
 
   function check() {
-    const form = searchForm(p);
+    form = liveForm(p, { done: filled, shell });
     const start = h('button.btn.btn-accent', ic('target', 16), tr('Start the Radar'));
     start.addEventListener('click', async () => { if (await store(form, start)) shell.navigate('radar', { search: true }); });
     frame(tr('Is this right?'), tr('This is what the Radar will look for. Change anything; you can also do it later.'), form.el,
-      h('button.btn.btn-ghost', { onclick: () => { p = form.get(); p.on = false; go(1); } }, ic('arrowLeft', 16), tr('Back')), h('div.grow'), start);
+      h('button.btn.btn-ghost', { onclick: () => { p = form.get(); p.on = false; filled = null; go(1); } }, ic('arrowLeft', 16), tr('Back')), h('div.grow'), start);
   }
 
   go(0);
-  return () => { closed = true; if (busyCtrl) busyCtrl.abort(); clear(root); };
+  return () => { closed = true; if (busyCtrl) busyCtrl.abort(); if (form) form.stop(); clear(root); };
 }

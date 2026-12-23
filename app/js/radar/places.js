@@ -18,8 +18,11 @@ const DE = (() => {
     const short = fold(t.name.replace(/\s*\(.*$/, '').replace(/\s+(?:am|an|im|in|bei|ob|vor|auf)\s.*$/i, ''));
     if (!index.has(short)) index.set(short, t);
   }
-  const english = { munich: 'münchen', cologne: 'köln', nuremberg: 'nürnberg', hanover: 'hannover', brunswick: 'braunschweig', frankfurt: 'frankfurt am main', dusseldorf: 'düsseldorf', duesseldorf: 'düsseldorf', muenchen: 'münchen', koeln: 'köln', nuernberg: 'nürnberg' };
-  for (const [en, de] of Object.entries(english)) { const t = index.get(fold(de)); if (t) index.set(en, t); }
+  const foreign = { munich: 'münchen', cologne: 'köln', nuremberg: 'nürnberg', hanover: 'hannover', brunswick: 'braunschweig', frankfurt: 'frankfurt am main', dusseldorf: 'düsseldorf', duesseldorf: 'düsseldorf', muenchen: 'münchen', koeln: 'köln', nuernberg: 'nürnberg',
+    // the names in Portuguese, Spanish and French
+    munique: 'münchen', colonia: 'köln', nuremberga: 'nürnberg', nuremberge: 'nürnberg', hamburgo: 'hamburg', berlim: 'berlin', francoforte: 'frankfurt am main', francfort: 'frankfurt am main', estugarda: 'stuttgart',
+    brema: 'bremen', lipsia: 'leipzig', dresda: 'dresden', dresde: 'dresden', friburgo: 'freiburg', ratisbona: 'regensburg', constanca: 'konstanz', augsburgo: 'augsburg', aquisgrano: 'aachen', brunsvique: 'braunschweig' };
+  for (const [name, de] of Object.entries(foreign)) { const t = index.get(fold(de)); if (t) index.set(name, t); }
   return {
     all,
     label: (t) => t.name,

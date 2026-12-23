@@ -173,14 +173,18 @@ export async function analyzeJob(jobText, opts = {}) {
   return normalizeAnalysis(raw);
 }
 
-/** Reads the user's background and wishes and proposes a job search for the Radar. Returns the raw proposal. */
+/**
+ * Reads the user's background and wishes and proposes a job search for the Radar. `opts.went`: titles of jobs they
+ * applied for or saved. Returns the raw proposal.
+ */
 export async function proposeSearch(wishes, opts = {}) {
   return runBudgeted('analysis', ({ budget, scale, digest }) => {
     const said = cleanJobText(wishes, 500);
-    const maxTokens = Math.max(600, Math.floor((budget.maxInput - 950 - estimateTokens(said)) * scale));
-    const p = searchPrompt({ memory: memoryInput('analysis', { jobText: said, maxTokens, digest }), wishes: said, country: opts.country });
+    const went = (opts.went || []).map((t) => cleanJobText(t, 30));
+    const maxTokens = Math.max(600, Math.floor((budget.maxInput - 1150 - estimateTokens([said, ...went].join('\n'))) * scale));
+    const p = searchPrompt({ memory: memoryInput('analysis', { jobText: [said, ...went].join('\n'), maxTokens, digest }), wishes: said, went, country: opts.country });
     return chatJson({
-      ...p, temperature: 0.2, effort: 'low', expectedOut: 700, task: 'search',
+      ...p, temperature: 0.2, effort: 'low', expectedOut: 800, task: 'search',
       signal: opts.signal, onDelta: opts.onDelta, onStatus: opts.onStatus,
       validate: (o) => Array.isArray(o.titles),
     });

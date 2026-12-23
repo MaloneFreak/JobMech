@@ -279,7 +279,7 @@ T.run('16-portuguese', async () => {
     type($('[aria-label="' + tr('Place') + '"]'), 'Hamburg');
     btn(tr('Continue')).click();
     ok('the AI fills in the search', await waitFor(() => /Está certo assim/.test(view())), view().slice(0, 300));
-    await remember(FIX, $$('#view .gapchip').map((c) => c.textContent), ['Controlling, Buchhaltung']);
+    await remember(FIX, $$('#view .gapchip, #radar-filled .why').map((c) => c.textContent), ['Controlling, Buchhaltung']);
     look('Radar set-up 3');
     btn(tr('Start the Radar')).click();
     ok('the search runs', await waitFor(() => $$('.job').length >= 2 && !radar.running, 30000), view().slice(0, 500));

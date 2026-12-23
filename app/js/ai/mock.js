@@ -101,10 +101,12 @@ const SEARCH = {
   titles: ['Controlling', 'Financial analyst'], also: ['Controller', 'Finanzanalyst', 'Reporting', 'Accounting'],
   skills: ['Excel', 'Power BI', 'SQL', 'DATEV', 'excel'], languages: [{ code: 'de', level: 'native' }, { code: 'en', level: 'C1' }, { code: 'xx', level: 'B1' }],
   years: 2, levels: ['entry', 'mid'], types: ['student'], place: 'Hamburg', maxHours: 20, needsVisa: false, never: ['Vertrieb'],
+  why: 'You study business administration and prepare monthly cost reports at Hansa Freight Services.',
 };
 const SEARCH_BR = {
   titles: ['Enfermeira'], also: ['Enfermeiro', 'Enfermeiro assistencial', 'Registered nurse'], skills: ['Curativos', 'Excel'], languages: [{ code: 'pt', level: 'native' }, { code: 'en', level: 'B1' }],
   years: 3, levels: ['entry', 'mid', 'manager'], types: ['full'], place: 'Belo Horizonte', anywhere: false, maxHours: null, needsVisa: true, never: ['Vendas'], education: 'superior',
+  why: 'You have worked as a nurse for three years.',
 };
 
 // Planted: a dash, a label in the subject.

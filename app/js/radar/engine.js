@@ -98,7 +98,9 @@ export async function updateProfile(next) {
     const known = findTown(w.name, p.country);
     const t = known || (p.country === 'de' ? await geocode(w.name).catch(() => null) : null);
     if (!t) throw new Error(tr`JobMech does not know the place "${w.name}". ${countryOf(p.country).ui.unknown}`);
-    if (known && known.state) w.name = townLabel(known, p.country);       // shows which town of that name it is
+    const [a, b] = known ? [fold(w.name), fold(known.name)] : ['', ''];
+    // shows which town of that name it is, and gives job boards the name they know: "Munique" is München
+    if (known && (known.state || (!/\d/.test(a) && !a.includes(b) && !b.includes(a)))) w.name = townLabel(known, p.country);
     w.lat = t.lat; w.lon = t.lon;
   }
   await halt(R.country);

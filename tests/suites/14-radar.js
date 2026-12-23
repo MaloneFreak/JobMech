@@ -141,6 +141,33 @@ T.run('14-radar', async () => {
   eq('saving the same search again changes nothing', await engine.updateProfile(u.clone(radar.profile)) && radar.profile.run.last !== '', false);
   eq('a job that says so is good news for someone without German', match.judge({ title: 'Controlling', company: 'X', place: 'Hamburg', text: 'No German required.' }, { ...p2, types: [] }).reasons.some((r) => r.text === 'No German needed'), true);
 
+  // ---- filling in from the CV and the memory
+  await main.navigate('radar', { edit: true });
+  const cardOf = () => $('#radar-fill');
+  await waitFor(cardOf);
+  const before = u.clone(radar.profile);
+  requests.length = 0;
+  for (let i = 0; i < 2; i++) $('#radar-you .gapchip button').click();                                       // Excel and Power BI
+  const wish = $('[aria-label="Anything else that matters?"]');
+  type(wish, 'No night shifts');
+  btn('Fill in what is missing', cardOf()).click();
+  type($('[aria-label="Most hours per week"], #radar-you input[max="60"]'), '15');
+  ok('the search is completed and says what is new', await waitFor(() => /Filled in\. Check it/.test(cardOf().textContent)) && /Skills: Excel, Power BI/.test(cardOf().textContent) && /monthly cost reports/.test(cardOf().textContent), cardOf().textContent);
+  ok('the AI was told the wish', requests.length === 1 && /No night shifts/.test(requests[0].user) && /Jobs: Controlling, Buchhaltung/.test(requests[0].user), requests.length);
+  eq('the jobs stay, and what was typed in the meantime too', [chips('job').slice(0, 2), $('#radar-you input[max="60"]').value], [['Controlling', 'Buchhaltung'], '15']);
+  btn('Undo', cardOf()).click();
+  eq('Undo takes it back', [chips('you'), /Filled in/.test(cardOf().textContent)], [['SQL', 'DATEV'], false]);
+  btn('Propose everything anew', cardOf()).click();
+  ok('proposed anew, the jobs come from the background', await waitFor(() => /Taken out: Buchhaltung/.test(cardOf().textContent)) && chips('job')[1] === 'Financial analyst', cardOf().textContent);
+  eq('the place stays', $('[aria-label="Place"]').value, 'Hamburg');
+  const { failNext } = await mod('ai/mock.js');
+  failNext.search = new Error('The line is dead.');
+  btn('Fill in what is missing', cardOf()).click();
+  ok('when the AI fails the form stays as it is', await waitFor(() => /could not read your background: The line is dead/.test(toastText())) && chips('job')[1] === 'Financial analyst', toastText());
+  btn('Cancel').click();
+  await waitFor(() => $$('.job').length);
+  eq('nothing is saved before the user says so', [radar.profile.titles, radar.profile.wishes], [before.titles, before.wishes]);
+
   // ---- from an ad to an application
   await store.saveDraft({ jobText: 'A posting the user pasted and has not analyzed yet, long enough to matter.', country: 'auto', language: 'auto' });
   await main.navigate('radar');
@@ -252,10 +279,13 @@ T.run('14-radar', async () => {
   await store.removeApp(app.id);
   await main.navigate('radar');
   eq('deleting the application leaves the ad saved', [engine.getJob('ba-A-1').appId, engine.getJob('ba-A-1').status], ['', 'saved']);
+  const names = [];
+  for (const name of ['Munique', '20095 Hamburg', 'Hamburg']) { const p3 = u.clone(radar.profile); p3.places = [{ name, km: 30 }]; await engine.updateProfile(p3); names.push(radar.profile.places[0].name); }
+  eq('job boards get the German name of a town', names, ['München', '20095 Hamburg', 'Hamburg']);
   $('.topbar [title="More"]').click();
   await menuClick('Delete the Radar');
   await dialogClick('Delete');
   ok('everything can be deleted again', await waitFor(() => /Find jobs with the Radar/.test(view())) && !(await host.store.exists('radar.json')) && !(await host.store.exists('radar-jobs.json')) && !(await host.secrets.info('radar-adzuna')).exists && !(await host.secrets.info('radar-jsearch')).exists);
   boards.BOARDS.de.splice(0, boards.BOARDS.de.length, ...realBoards);
-  eq('nothing complained that should not have', $$('.toast.bad').map((t) => t.textContent).filter((t) => !/Atlantis/.test(t)), []);
+  eq('nothing complained that should not have', $$('.toast.bad').map((t) => t.textContent).filter((t) => !/Atlantis|The line is dead/.test(t)), []);
 });
