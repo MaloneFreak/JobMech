@@ -162,7 +162,9 @@ T.run('14-radar', async () => {
   const same = await engine.search();
   eq('nothing is found twice', [same.added, engine.leftText(same.left).filter((t) => !/word|agency|different|far|kind|online/.test(t))], [0, []]);
   pointAt('day2');
+  src.RETRY.ms = 20;
   src.ENDPOINTS.arbeitnow = base + 'day2/down/arbeitnow';
+  src.ENDPOINTS.ba = src.ENDPOINTS.ba.replace('day2/', 'day2/once/');
   await main.navigate('memory');
   engine.getJob('ba-A-2').checkedAt = new Date(Date.now() - 3 * 86400000).toISOString();
   const okBefore = radar.profile.run.ok.arbeitnow;
@@ -171,6 +173,7 @@ T.run('14-radar', async () => {
   const r2 = await both[0];
   const an = r2.sources.find((s) => s.id === 'arbeitnow');
   ok('a source that fails is named and does not stop the others', /Arbeitnow answered with error 503/.test(an.error) && r2.added === 1, r2);
+  ok('a source that stumbles for a moment is asked again and not reported', !r2.sources.find((s) => s.id === 'ba').error, r2.sources);
   eq('and will be asked for the missed days next time', [radar.profile.run.ok.arbeitnow, radar.profile.run.ok.ba > okBefore], [okBefore, true]);
   ok('the menu counts what is new', await waitFor(() => { const b = byText('nav.nav button', 'Radar'); return b && $('.count', b) && $('.count', b).textContent === '1'; }), $('nav.nav').textContent);
   eq('an ad that went offline leaves, a saved one stays and says so', [engine.getJob('ba-A-2'), engine.getJob('gh-acme-energy-11').closed], [null, true]);

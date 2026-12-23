@@ -111,6 +111,13 @@ T.run('08-formats-and-rules', async () => {
   const before = store.state.memory.facts.length;
   eq('a fact already in memory is not stored twice', [store.addFacts('Test', [{ fact: store.state.memory.facts[0].fact.toUpperCase() + ' ' }]), store.state.memory.facts.length], [0, before]);
   eq('local model advice matches the hardware', [prov.localAdvice({ ramGb: 8, gpus: [] }), prov.localAdvice({ ramGb: 32, gpus: [{ name: 'NVIDIA GeForce RTX 4080', vramGb: 16 }] })].map((a) => [a.pick, a.weak]), [['gemma3:4b', true], ['mistral-small3.2', false]]);
+  const free = (id, ctx = 128000) => ({ id, label: id, free: true, ctx });
+  eq('backup models: free stays free, the strongest first, and nothing is suggested where it could cost money', [
+    prov.suggestBackups('openrouter', [free('a/tiny-3b:free'), free('b/mid-31b:free'), free('c/big-550b:free'), free('d/short-70b:free', 8000), { id: 'e/paid-400b', label: '', free: false, ctx: 99999 }], 'c/big-550b:free'),
+    prov.suggestBackups('openrouter', [free('b/mid-31b:free')], 'e/paid-400b'),
+    prov.suggestBackups('gemini', ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-9.2-flash', 'gemini-9.1-flash', 'gemini-9.1-pro'].map((id) => ({ id })), 'gemini-flash-latest'),
+    prov.suggestBackups('anthropic', [{ id: 'claude-x' }], 'claude-y'),
+  ], [['b/mid-31b:free'], [], ['gemini-9.1-flash', 'gemini-flash-lite-latest'], []]);
   eq('provider errors are put in plain words', [402, 404, 413, 429, 503].map((st) => prov.describeHttpError(st, '{"error":{"message":"x"}}', 'Acme').split('.')[0]),
     ['Acme says the account has no credit left', 'Acme does not know this model', "Acme rejected the request because it exceeded the model's token limit", 'Acme is rate limiting requests right now', 'Acme is having trouble at the moment (error 503)']);
 

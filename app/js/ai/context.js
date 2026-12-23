@@ -9,6 +9,7 @@ const EXPECTED_OUT = {
   edit: 950,
   'edit-cv': 650,
   'edit-letter': 450,
+  check: 700,
   'refine-cv': 1550,
   'refine-letter': 850,
   interview: 2200,
@@ -66,7 +67,8 @@ export function budgetFor(cfg, learnedLimit = 0, task = 'cv') {
   const model = (cfg && cfg.model) || '';
   const expectedOut = EXPECTED_OUT[task] || 1100;
   let baseTotal = PROVIDER_CEIL[id] || 16000;
-  if (id === 'openrouter') baseTotal = /:free\b/i.test(model) ? 12000 : 28000;
+  if (id === 'openrouter') baseTotal = /:free\b/i.test(model) && !(cfg.ctx > 0) ? 12000 : 28000;
+  if (cfg && cfg.ctx > 0) baseTotal = Math.min(baseTotal, Math.max(3500, Math.floor(cfg.ctx * 0.9)));       // what the model says about itself
   const maxTotal = learnedLimit > 0
     ? Math.min(32000, Math.max(3500, Math.floor(learnedLimit * 0.94)))
     : baseTotal;

@@ -2,7 +2,9 @@
 import { state, getApp, saveApp, moveTo, TRASH_DAYS, STATUSES, statusOf, memoryForAi, activeSample } from '../store.js';
 import { h, ic, mount, clear, toast, menu, confirmDialog, segmented, switchEl, field, busy, pressable } from '../ui.js';
 import { renderDoc, markFlags, LAYOUT_SCALE } from '../docs/render.js';
-import { assess, sourcesFor, sanitize } from '../humanizer.js';
+import { assess, sourcesFor, sanitize, textFields } from '../humanizer.js';
+import { FACT_KINDS } from '../facts.js';
+import { hashText } from '../ai/context.js';
 import { country, family, COUNTRIES, PHOTO_TEXT, paper } from '../countries.js';
 import { LANGS, docNames, langName } from '../doclang.js';
 import { PALETTES, FONTS, DENSITY } from '../palettes.js';
@@ -12,8 +14,8 @@ import { trashApp } from './applications.js';
 import { setInterview, tellFollowUp } from './dates.js';
 import { messagesPart } from './messages.js';
 import { JOB_TYPES, jobTypeLabel, jobTypeOf } from '../tracker.js';
-import { humanize, refine, prepareInterview, interviewText, INTERVIEW_CATEGORIES } from '../ai/pipeline.js';
-import { readiness } from '../ai/client.js';
+import { humanize, factCheck, refine, prepareInterview, interviewText, INTERVIEW_CATEGORIES } from '../ai/pipeline.js';
+import { readiness, FIX_IN_SETTINGS } from '../ai/client.js';
 import { deepGet, deepSet, debounce, shortDate, isoDate, clone } from '../util.js';
 import { fs } from '../host.js';
 import { tr, locale } from '../i18n.js';
@@ -74,7 +76,7 @@ export async function mount$(root, params, shell) {
         onDelta: (t) => { status.textContent = `${label} · ` + tr`${Math.round(t.length / 6)} words`; },
       });
     } catch (e) {
-      if (!left && !(e && e.name === 'AbortError')) toast((e && e.message) || String(e), { type: 'bad' });
+      if (!left && !(e && e.name === 'AbortError')) toast((e && e.message) || String(e), { type: 'bad', action: FIX_IN_SETTINGS.test(e && e.kind) ? { label: tr('Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } : null });
     } finally {
       ui.working = null;
       workEl.classList.add('hidden');
@@ -118,7 +120,7 @@ export async function mount$(root, params, shell) {
     const cv = renderDoc(app, 'cv', { editable: true });
     const letter = renderDoc(app, 'letter', { editable: true });
     ui.layout = { cvPages: cv.count, letterPages: letter.count, cvFitted: cv.fitted, letterFitted: letter.fitted };
-    ui.quality = assess(app, sourcesFor(app, memoryForAi(), state.sample), ui.layout);
+    ui.quality = assess(app, sourcesFor(app, memoryForAi(), state.sample, state.apps.filter((a) => a.id !== app.id).map((a) => a.company)), ui.layout);
     for (const p of [...cv.pages, ...letter.pages]) markFlags(p, ui.quality.flags);
     const names = docNames(app);
     const col = (label, res) => h('div.doc-col',
@@ -207,7 +209,9 @@ export async function mount$(root, params, shell) {
     if (!el) {
       const want = flag.path && flag.path.startsWith('letter') ? 'letter' : 'cv';
       if (ui.mode !== want && ui.mode !== 'both') { ui.mode = ui.target = want; renderBar(); refresh({ keepScroll: false }); return reveal(flag); }
-      return;
+      // some passages, such as the languages, stand together in one line of their own
+      el = [...deskInner.querySelectorAll('.sheet-wrap *')].filter((x) => flag.match && x.textContent.includes(flag.match)).pop();
+      if (!el) return;
     }
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     el.classList.remove('pulse');
@@ -380,8 +384,31 @@ export async function mount$(root, params, shell) {
     body.appendChild(h('div.col.gap-12', q.checks.map((c) => h('div.qrow.' + c.level, h('div.st', ic(icon[c.level], 11)), h('div', h('div', { style: { fontWeight: 600 } }, c.title), h('div.d', c.detail))))));
 
     if (q.flags.length) {
+      const facts = (f) => FACT_KINDS.test(f.kind);
+      const flags = [...q.flags.filter(facts), ...q.flags.filter((f) => !facts(f))];
+      const right = (f) => {
+        const b = h('button.linklike', tr('This is true'));
+        b.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          app.accepted = [...new Set([...(app.accepted || []), f.key])];
+          await saveApp(app);
+          if (!left) refresh();
+        });
+        return b;
+      };
       body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Check these before sending')),
-        h('div.col', q.flags.slice(0, 14).map((f) => pressable(h('div.issue', { onclick: () => reveal(f) }, h('div.w', f.message), h('div.x', f.path && f.path.startsWith('letter') ? tr('In the cover letter. Click to show.') : tr('In the CV. Click to show.'))))))));
+        h('div.col', flags.slice(0, 14).map((f) => pressable(h('div.issue', { onclick: () => reveal(f) }, h('div.w', f.message),
+          f.why ? h('div.x', f.why) : null, f.line ? h('div.x', tr`Your material says: "${f.line}"`) : null,
+          h('div.x.row.between', h('span', f.path && f.path.startsWith('letter') ? tr('In the cover letter. Click to show.') : tr('In the CV. Click to show.')), facts(f) ? h('span.row.gap-8', f.cut ? h('button.linklike', { onclick: (e) => { e.stopPropagation(); takeOut(f); } }, tr('Take it out')) : null, right(f)) : null)))),
+        flags.length > 14 ? h('div.tiny.muted.mt-8', tr`${flags.length - 14} more appear once these are settled.`) : null)));
+    }
+
+    const fixed = (app.checked && app.checked.fixed) || [];
+    if (fixed.length) {
+      body.appendChild(h('div', h('div.eyebrow.mb-8', tr('What the fact check corrected')),
+        h('div.col.gap-8', fixed.map((f) => h('div.fixed',
+          h('div.was', f.before), h('div.now', f.after || tr('(removed)')), f.why ? h('div.x', f.why) : null,
+          h('button.linklike', { onclick: () => putBack(f) }, tr('It was right, put it back')))))));
     }
 
     if ((app.editNotes || []).length) {
@@ -400,9 +427,23 @@ export async function mount$(root, params, shell) {
       const before = { cv: clone(app.cv), letter: clone(app.letter) };
       const n = await humanize(app, hooks);
       if (left) return;
-      if (n) { app.history = app.history || []; app.history.unshift({ at: new Date().toISOString(), label: tr('Before humanizing'), ...before }); app.history = app.history.slice(0, 8); }
+      if (n) remember(tr('Before humanizing'), before);
       await saveApp(app);
       toast(n ? (n > 1 ? tr`The editor changed ${n} passages.` : tr`The editor changed ${n} passage.`) : tr('The editor found nothing to change.'));
+      if (!left) refresh();
+    }));
+
+    const { state: how } = q.facts;
+    const chk = h('button.btn.btn-sm' + (how === 'done' ? '' : '.btn-primary'), { disabled: !!ui.working }, ic('check', 14), how === 'none' ? tr('Check the facts') : tr('Check the facts again'));
+    chk.addEventListener('click', () => work(tr('Checking the facts'), async (hooks) => {
+      const before = { cv: clone(app.cv), letter: clone(app.letter) };
+      const old = ((app.checked && app.checked.fixed) || []).length;
+      const c = await factCheck(app, hooks);
+      if (left || !c) return;
+      const n = Math.max(0, c.fixed.length - old);
+      if (n) remember(tr('Before the fact check'), before);
+      await saveApp(app);
+      toast(n > 1 ? tr`${n} sentences went too far and were corrected.` : n ? tr`${n} sentence went too far and was corrected.` : c.problems.length ? tr('Some passages need your decision. They are listed in the Review tab.') : tr('Nothing goes beyond what you told JobMech.'));
       if (!left) refresh();
     }));
 
@@ -423,9 +464,55 @@ export async function mount$(root, params, shell) {
     } else mount(mem, h('div.small.muted', tr('Nothing new to save to memory for this job.')));
 
     const toStyle = (label) => h('button.linklike', { onclick: () => shell.navigate('memory', { tab: 'style' }) }, label);
-    body.appendChild(h('div.col.gap-4', h('div.row.wrap', hum),
+    body.appendChild(h('div.col.gap-4', h('div.row.wrap', chk, hum),
       h('div.tiny.muted', activeSample() ? [tr('Follows '), toStyle(tr('your writing sample')), '.'] : [tr('Want it to sound more like you? '), toStyle(tr('Add a text you wrote')), '.'])));
     body.appendChild(mem);
+    const by = app.writtenBy || {};
+    const names = [...new Set(Object.values(by))].filter((x) => x && x !== 'mock-writer');
+    if (names.length === 1) body.appendChild(h('div.tiny.muted', tr`Written by ${names[0]}.`));
+    else if (names.length) body.appendChild(h('div.tiny.muted', [['cv', tr('CV')], ['letter', tr('Cover letter')], ['edit', tr('Editing')], ['check', tr('Fact check')]].filter(([k]) => by[k]).map(([k, label]) => `${label}: ${by[k]}`).join(' · ')));
+  }
+
+  const remember = (label, docs) => { app.history = [{ at: new Date().toISOString(), label, ...docs }, ...(app.history || [])].slice(0, 8); };
+
+  // The user knows better than the check: the sentence returns, and it is not questioned again.
+  async function putBack(f) {
+    if (!free()) return;
+    if (!f.after) {                                            // a whole list entry was taken out
+      const i = f.path.lastIndexOf('.');
+      const list = deepGet(app, f.path.slice(0, i));
+      if (!Array.isArray(list)) { toast(tr('This passage has changed since. Nothing was put back.')); return; }
+      list.splice(+f.path.slice(i + 1), 0, f.before);
+      settled(f, f.before);
+      return;
+    }
+    const at = Object.entries(textFields(app)).find(([path, text]) => path === f.path && text.includes(f.after)) || Object.entries(textFields(app)).find(([, text]) => text.includes(f.after));
+    if (!at) { toast(tr('This passage has changed since. Nothing was put back.')); return; }
+    const text = at[1].replace(f.after, () => f.before);
+    deepSet(app, at[0], text);
+    settled(f, text);
+  }
+
+  async function settled(f, text) {
+    app.checked.fixed = app.checked.fixed.filter((x) => x !== f);
+    app.checked.seen = [...app.checked.seen, hashText(text)];
+    await saveApp(app);
+    if (!left) refresh();
+  }
+
+  /** Takes out a sentence that the check found nothing true in. */
+  async function takeOut(f) {
+    if (!free()) return;
+    const before = clone({ cv: app.cv, letter: app.letter });
+    const text = String(deepGet(app, f.path) || '').replace(f.cut, '').replace(/ {2,}/g, ' ').trim();
+    const i = f.path.lastIndexOf('.');
+    const list = deepGet(app, f.path.slice(0, i));
+    if (!text && Array.isArray(list)) list.splice(+f.path.slice(i + 1), 1);
+    else deepSet(app, f.path, text);
+    remember(tr('Before the fact check'), before);
+    if (text) app.checked.seen = [...app.checked.seen, hashText(text)];
+    await saveApp(app);
+    if (!left) refresh();
   }
 
   function refineTab() {
@@ -438,10 +525,11 @@ export async function mount$(root, params, shell) {
       const instruction = (text || ta.value).trim();
       if (!instruction) { ta.focus(); return; }
       work(tr('Rewriting'), async (hooks) => {
-        const note = await refine(app, target, instruction, hooks);
+        const { note, warning } = await refine(app, target, instruction, hooks);
         if (left) return;
         await saveApp(app);
         toast(note || tr('Change applied.'));
+        if (warning) toast(warning, { type: 'bad' });
         if (!text) ui.instruction = '';
         if (left) return;
         if (ui.mode !== 'both') ui.mode = target;

@@ -23,7 +23,7 @@ T.run('01-onboarding', async () => {
   byText('.provopt', 'Offline test engine').click();
   ok('choosing an engine selects its model', await waitFor(() => store.state.settings.ai.models.mock === 'mock-writer'));
   byText('.onb-body .btn', 'Test connection').click();
-  ok('the connection test reports the answer', await waitFor(() => /Connected\. The model answered "OK"/.test($('.onb-body').textContent)), $('.onb-body').textContent.slice(-200));
+  ok('the connection test reports the answer', await waitFor(() => /Connected\. mock-writer answered in [\d.]+ s, complete/.test($('.onb-body').textContent)), $('.onb-body').textContent.slice(-200));
 
   byText('.onb-foot .btn', 'Continue').click();
   ok('step 2 asks for personal details', await waitFor(() => /About you/.test($('.onb-body .display').textContent)));

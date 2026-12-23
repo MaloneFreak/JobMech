@@ -1,8 +1,8 @@
 // Settings: AI engine (cloud or local), local model manager, document defaults, appearance, data.
 import { state, saveSettings } from '../store.js';
 import { h, ic, mount, clear, toast, confirmDialog, switchEl, segmented, field, busy } from '../ui.js';
-import { PROVIDERS, baseUrl, hostOf, listModels, LOCAL_MODELS, localAdvice } from '../ai/providers.js';
-import { ping } from '../ai/client.js';
+import { PROVIDERS, baseUrl, hostOf, listModels, LOCAL_MODELS, localAdvice, suggestBackups } from '../ai/providers.js';
+import { testConnection, MAX_BACKUPS } from '../ai/client.js';
 import { secrets, http, app as hostApp, fs, call } from '../host.js';
 import { PALETTES, FONTS, DENSITY } from '../palettes.js';
 import { applyTheme } from '../main.js';
@@ -150,6 +150,24 @@ export function aiPanel({ onChange = () => {}, compact = false } = {}) {
     model.addEventListener('change', async () => { s.ai.models[id] = model.value.trim(); await saveSettings(); onChange(); });
     detail.appendChild(h('div.field', h('label', tr('Model')), h('div.row', h('div.grow', model), reload), dl, hint));
 
+    // --- backup models: asked in this order when the chosen one cannot answer
+    s.ai.backups = s.ai.backups || {};
+    const backups = h('div.col.gap-8');
+    let offered = [];
+    const setBackups = async (list) => { s.ai.backups[id] = [...new Set(list)].slice(0, MAX_BACKUPS); await saveSettings(); drawBackups(); onChange(); };
+    function drawBackups() {
+      const list = s.ai.backups[id] || [];
+      const add = h('input.input', { placeholder: tr('Choose or type a model'), spellcheck: 'false', 'aria-label': tr('Add a backup model') });
+      add.setAttribute('list', dl.id);
+      const put = () => { const v = add.value.trim(); if (v && v !== s.ai.models[id]) setBackups([...(s.ai.backups[id] || []), v]); };
+      add.addEventListener('change', put);
+      const ideas = suggestBackups(id, offered, s.ai.models[id] || '').filter((m) => !list.includes(m));
+      mount(backups,
+        list.length ? h('div.row.wrap.gap-4', list.map((m, i) => h('span.chip', `${i + 1}. ${m}`, h('button.chip-x', { title: tr`Remove ${m}`, onclick: () => setBackups((s.ai.backups[id] || []).filter((x) => x !== m)) }, ic('x', 11))))) : null,
+        list.length < MAX_BACKUPS ? h('div.row', h('div.grow', add), !list.length && ideas.length ? h('button.btn', { onclick: () => setBackups(ideas) }, ic('sparkles', 15), tr('Suggest')) : null) : null);
+    }
+    if (id !== 'mock' && !compact) detail.appendChild(field(tr('Backup models (optional)'), backups, tr('When the chosen model is overloaded or its daily limit is used up, JobMech goes on with these, in this order. The Review tab shows which model wrote what.')));
+
     async function loadModels() {
       const inf = p.key ? await secrets.info(id) : { exists: false };
       if (p.key === true && !inf.exists && id !== 'openrouter') { clear(dl); hint.textContent = tr('Save your API key to see the models you can use.'); return; }
@@ -157,13 +175,18 @@ export function aiPanel({ onChange = () => {}, compact = false } = {}) {
       try {
         const list = await listModels(id, s, inf.exists);
         if (my !== token) return;
+        offered = list;
         mount(dl, list.map((m) => h('option', { value: m.id }, m.label)));
         if (!list.length) hint.textContent = id === 'ollama' ? tr('Ollama is running but has no model yet. Download one under Local AI.') : tr('The provider returned no models.');
         else {
           const free = list.filter((m) => m.free).length;
           hint.textContent = free ? tr`${list.length} models available, ${free} of them free (look for "free"). Type to search.` : tr`${list.length} models available. Type to search.`;
-          if (!s.ai.models[id] && (id === 'ollama' || id === 'mock' || list.length === 1)) { s.ai.models[id] = list[0].id; model.value = list[0].id; await saveSettings(); onChange(); }
+          const first = list.find((m) => m.id === p.firstModel) || (id === 'ollama' || id === 'mock' || list.length === 1 ? list[0] : null);
+          if (!s.ai.models[id] && first) { s.ai.models[id] = first.id; model.value = first.id; await saveSettings(); onChange(); }
+          const gone = [s.ai.models[id], ...(s.ai.backups[id] || [])].filter((m) => m && !list.some((x) => x.id === m));
+          if (gone.length && id !== 'custom') hint.textContent = tr`${p.name} no longer lists ${gone.join(', ')}. If writing fails, choose another model.`;
         }
+        drawBackups();
       } catch (e) {
         if (my !== token) return;
         clear(dl);
@@ -171,6 +194,7 @@ export function aiPanel({ onChange = () => {}, compact = false } = {}) {
       }
     }
     reload.addEventListener('click', loadModels);
+    drawBackups();
     loadModels();
 
     // --- test
@@ -182,10 +206,13 @@ export function aiPanel({ onChange = () => {}, compact = false } = {}) {
       busy(test, true, tr(' Testing'));
       result.textContent = '';
       try {
-        const t0 = performance.now();
-        const answer = await ping();
-        result.style.color = 'var(--ok)';
-        result.textContent = tr`Connected. The model answered "${answer}" in ${((performance.now() - t0) / 1000).toFixed(1)} s.`;
+        const r = await testConnection({ onStatus: (m) => { result.style.color = ''; result.textContent = m === 'thinking' ? tr('The model is thinking') : m; } });
+        result.style.color = r.format ? 'var(--ok)' : 'var(--warn)';
+        const secs = r.seconds.toFixed(1);
+        mount(result, r.format
+          ? tr`Connected. ${r.model} answered in ${secs} s, complete and in the format JobMech needs.`
+          : tr`Connected, but ${r.model} did not keep to the format JobMech needs. Writing may fail. Choose a stronger model.`,
+        r.notes.map((n) => h('div.muted', n)));
       } catch (e) {
         result.style.color = 'var(--bad)';
         result.textContent = e.message || String(e);
@@ -197,8 +224,10 @@ export function aiPanel({ onChange = () => {}, compact = false } = {}) {
 
     if (!compact) {
       detail.appendChild(h('hr.divider'));
-      detail.appendChild(h('div', switchEl(s.ai.humanize !== false, async (v) => { s.ai.humanize = v; await saveSettings(); }, tr('Editing pass: humanize the wording and check every claim')),
+      detail.appendChild(h('div', switchEl(s.ai.humanize !== false, async (v) => { s.ai.humanize = v; await saveSettings(); }, tr('Editing pass: plain, human wording')),
         h('div.tiny.muted.mt-4', tr('A second AI request reviews both documents after they are written. Recommended. Turn it off to save one request per application.'))));
+      detail.appendChild(h('div', switchEl(s.ai.factCheck !== false, async (v) => { s.ai.factCheck = v; await saveSettings(); }, tr('Fact check: compare every claim with my material')),
+        h('div.tiny.muted.mt-4', tr('A last AI request looks for claims that your material does not support and corrects them. You see each correction and can undo it. Recommended.'))));
       detail.appendChild(h('div', switchEl(s.ai.matchStyle !== false, async (v) => { s.ai.matchStyle = v; await saveSettings(); }, tr('Follow my writing style')),
         h('div.tiny.muted.mt-4', state.sample ? tr('Uses the text you added under Memory, Writing style.') : tr('Works once you add a text you wrote yourself under Memory, Writing style.'))));
     }

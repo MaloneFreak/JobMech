@@ -53,7 +53,7 @@ export function parseLanguages(s) {
   const out = [];
   for (const part of String(s || '').split(/[,;\n]+/)) {
     const hit = LANGUAGES.find(([, name]) => new RegExp('\\b' + name + '\\b', 'i').test(part))
-      || [['de', /\b(deutsch|alem[aã]o|allemand)/i], ['en', /\b(englisch|ingl[eê]s|anglais)/i], ['pt', /\b(portugiesisch|portugu[eê]s)/i], ['es', /\b(spanisch|espa[nñ]ol|espanhol)/i], ['fr', /\b(französisch|franc[eê]s|français)/i], ['it', /\b(italienisch|italiano)/i], ['ja', /\b(japanisch|japon[eê]s)/i]].find(([, re]) => re.test(part));
+      || [['de', /\b(deutsch|alem[aã]o|allemand|alem[aá]n|tedesco)/i], ['en', /\b(englisch|ingl[eéê]s|anglais|inglese)/i], ['pt', /\b(portugiesisch|portugu[eéê]s|portugais|portoghese)/i], ['es', /\b(spanisch|espa[nñ]ol|espanhol|espagnol|spagnolo)/i], ['fr', /\b(französisch|franc[eéê]s|français|francese)/i], ['it', /\b(italienisch|italiano|italien)/i], ['ja', /\b(japanisch|japon[eéê]s|japonais|giapponese)/i]].find(([, re]) => re.test(part));
     if (!hit || out.some((l) => l.code === hit[0])) continue;
     const m = /\b([ABC][12])\b/i.exec(part);
     const level = m ? m[1].toUpperCase()

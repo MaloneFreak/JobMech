@@ -4,6 +4,8 @@
 import { country } from './countries.js';
 import { words } from './util.js';
 import { copyFinder } from './style.js';
+import { checkFacts, answersAsMaterial, splitGaps, FACT_KINDS } from './facts.js';
+import { hashText } from './ai/context.js';
 import { tr } from './i18n.js';
 
 // ---------------------------------------------------------------------------------- sanitising
@@ -73,6 +75,24 @@ export function textFields(app) {
   return f;
 }
 
+/** Everything the documents say about the candidate, as { id: text }: the text fields, and one line per position, degree, certificate and language. */
+export function claimFields(app) {
+  const out = {};
+  const cv = app.cv || {};
+  const line = (id, parts, e = {}) => {
+    const t = parts.map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+    const when = e.period || [e.start, e.end].filter(Boolean).join(' to ');
+    if (t) out[id] = when ? `${t} (${when})` : t;
+  };
+  (cv.experience || []).forEach((e, i) => line(`cv.experience.${i}`, [e.role, e.company], e));
+  (cv.education || []).forEach((e, i) => line(`cv.education.${i}`, [e.degree, e.institution], e));
+  (cv.certifications || []).forEach((c, i) => line(`cv.certifications.${i}`, [c.name, c.issuer, c.year]));
+  const langs = (cv.languages || []).map((l) => [l.name, l.level].filter(Boolean).join(': ')).join('; ');
+  if (langs) out['cv.languages'] = langs;
+  for (const [path, text] of Object.entries(textFields(app))) if (!/\.(?:role|degree|label|salutation|closing|subject)$/.test(path)) out[path] = text;
+  return out;
+}
+
 // ---------------------------------------------------------------------------------- phrase lists
 // Two lists, as in humanizer 5.0.2: BANNED phrases are worth a look on one sighting. WEAK words are ordinary
 // words that AI text overuses: one alone proves nothing, so they are reported only when several signs meet
@@ -123,55 +143,8 @@ const FIRST_PERSON = {
   nl: /\b(ik|mijn)\b/i,
 };
 
-// ---------------------------------------------------------------------------------- number checks
-
-const digitsOnly = (t) => t.replace(/[^\d]/g, '');
-
-function numberSet(text) {
-  const set = new Set();
-  for (const m of String(text || '').matchAll(/\d[\d.,']*\d|\d/g)) {
-    const d = digitsOnly(m[0]);
-    if (d) set.add(d.replace(/^0+(?=\d)/, ''));
-  }
-  // years inside dates ("01.12.2026", "12/2027") count on their own
-  for (const y of String(text || '').matchAll(/(?<!\d)(?:19|20)\d{2}(?!\d)/g)) set.add(y[0]);
-  return set;
-}
-
-function unverifiedNumbers(text, known) {
-  const out = [];
-  for (const m of String(text || '').matchAll(/\d[\d.,'/-]*\d|\d/g)) {
-    const raw = m[0];
-    // dates are written differently in every language: only their year has to be in the material
-    const date = /^(?:\d{1,2}[./-]\d{1,2}[./-](\d{4})|\d{1,2}[./](\d{4})|(\d{4})-\d{1,2}(?:-\d{1,2})?)$/.exec(raw);
-    if (date) {
-      const year = date[1] || date[2] || date[3];
-      if (!known.has(year)) out.push(raw);
-      continue;
-    }
-    if (/[/-]/.test(raw)) {
-      // ranges and fractions such as 15-20 or 2/3: check each part on its own
-      for (const part of raw.split(/[/-]/)) {
-        const pd = digitsOnly(part).replace(/^0+(?=\d)/, '');
-        if (pd.length >= 2 && !known.has(pd)) out.push(part);
-      }
-      continue;
-    }
-    const d = digitsOnly(raw).replace(/^0+(?=\d)/, '');
-    const after = text.slice(m.index + raw.length, m.index + raw.length + 2);
-    const isPct = /^\s?%/.test(after);
-    if (d.length < 2 && !isPct) continue;
-    if (known.has(d)) continue;
-    // "200+" style and split thousands ("1 000") are tolerated when a nearby form is known
-    if ([...known].some((k) => k.length >= 3 && (k.startsWith(d) || d.startsWith(k)) && Math.abs(k.length - d.length) <= 1)) continue;
-    out.push(raw + (isPct ? '%' : ''));
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------------------------- assessment
 
-const toolLike = (k) => /[A-Z]{2,}|[a-z][A-Z]|\d|[+#.]/.test(k);
 const loose = (s) => String(s || '').toLowerCase().replace(/[\s\-_/]+/g, ' ');
 
 /**
@@ -179,6 +152,7 @@ const loose = (s) => String(s || '').toLowerCase().replace(/[\s\-_/]+/g, ' ');
  * sources: the candidate's material + answers + the job text (what the AI was allowed to use), and the writing
  * sample, from which it may take the style but no wording.
  * layout: { cvPages, letterPages } from the renderer, when known.
+ * Facts are looked at twice: names, numbers and dates here by rule, the sentences by the AI (app.checked, see factCheck).
  */
 export function assess(app, sources, layout = {}) {
   const ct = country(app.country);
@@ -187,7 +161,6 @@ export function assess(app, sources, layout = {}) {
   const flags = [];
   const checks = [];
   const banned = BANNED[lang] || [];
-  const known = numberSet(sources.all);
   const fp = FIRST_PERSON[lang];
 
   const weak = { cv: [], letter: [] };
@@ -213,9 +186,6 @@ export function assess(app, sources, layout = {}) {
     }
     const lifted = copied(text);
     if (lifted) flags.push({ path, kind: 'copied', match: lifted, message: tr`Copied from your writing sample: "${lifted.length > 90 ? lifted.slice(0, 90).trim() + '...' : lifted}". Check that it belongs here.` });
-    if (!/\.label$|\.salutation$|\.closing$/.test(path)) {
-      for (const n of unverifiedNumbers(text, known)) flags.push({ path, kind: 'number', match: n, message: tr`"${n}" is not in your material. Check it.` });
-    }
   }
 
   // an ordinary word is only a sign in company: two different ones, or one next to a stock phrase
@@ -225,33 +195,21 @@ export function assess(app, sources, layout = {}) {
     if (new Set(fresh.map((w) => w.match.toLowerCase())).size + phrases.length >= 2) flags.push(...fresh);
   }
 
-  // dates of positions: the years must come from the material
-  const cv = app.cv || {};
-  const yearCheck = (list, base) => (list || []).forEach((e, i) => {
-    for (const v of [e.start, e.end, e.period]) {
-      for (const y of String(v || '').match(/\b(19|20)\d{2}\b/g) || []) {
-        if (!known.has(y)) flags.push({ path: `${base}.${i}.role`, altPath: `${base}.${i}.degree`, kind: 'number', match: y, message: tr`The year ${y} is not in your material. Check the dates.` });
-      }
-    }
-  });
-  yearCheck(cv.experience, 'cv.experience');
-  yearCheck(cv.education, 'cv.education');
+  // what the documents claim: first the AI's findings, then what the rules find beside them
+  const accepted = new Set(app.accepted || []);
+  const found = aiFlags(app, fields);
+  for (const f of checkFacts(app, fields, sources)) if (!found.some((x) => x.path === f.path && loose(x.match).includes(loose(f.match)))) found.push(f);
+  for (const f of found) { f.key = flagKey(f); if (!accepted.has(f.key)) flags.push(f); }
 
-  // tools the documents mention although the candidate's material never does
   const an = (app.job && app.job.analysis) || {};
   const docText = loose(Object.values(fields).join('\n'));
-  const mine = loose(sources.candidate);
-  const kws = (an.keywords || []).filter(Boolean);
-  const coverage = kws.map((k) => ({ k, hit: docText.includes(loose(k)) }));
-  for (const c of coverage) {
-    if (c.hit && toolLike(c.k) && !mine.includes(loose(c.k))) {
-      const path = Object.keys(fields).find((p) => loose(fields[p]).includes(loose(c.k)));
-      flags.push({ path, kind: 'claim', match: c.k, message: tr`"${c.k}" is mentioned, but your material never names it. Make sure the sentence is true.` });
-    }
+  const coverage = (an.keywords || []).filter(Boolean).map((k) => ({ k, hit: docText.includes(loose(k)) }));
+  const contact = String((an.job && an.job.contactPerson) || '').trim().split(/\s+/).pop();
+  if (contact && contact.length > 1 && app.letter && app.letter.salutation && !loose(app.letter.salutation).includes(loose(contact))) {
+    flags.push({ path: 'letter.salutation', kind: 'contact', match: app.letter.salutation, message: tr`The posting names ${an.job.contactPerson} as the contact. The greeting does not.` });
   }
 
   const phraseFlags = flags.filter((f) => f.kind === 'phrase').length;
-  const numFlags = flags.filter((f) => f.kind === 'number' || f.kind === 'claim').length;
   const letterWords = words((app.letter && app.letter.paragraphs || []).join(' '));
   const [lo, hi] = ct.letterWords;
 
@@ -261,9 +219,8 @@ export function assess(app, sources, layout = {}) {
   checks.push(phraseFlags === 0
     ? { level: 'ok', title: tr('No stock phrases'), detail: tr('Nothing from the buzzword list.') }
     : { level: 'warn', title: phraseFlags > 1 ? tr`${phraseFlags} stock phrases` : tr`${phraseFlags} stock phrase`, detail: tr('Listed below. Reword them or let the AI do it.') });
-  checks.push(numFlags === 0
-    ? { level: 'ok', title: tr('Numbers and tools match your material'), detail: tr('Every figure was found in what you provided.') }
-    : { level: 'warn', title: numFlags > 1 ? tr`${numFlags} details to verify` : tr`${numFlags} detail to verify`, detail: tr('Figures or tools that JobMech could not find in your material.') });
+  const facts = factState(app);
+  checks.push(factRow(app, flags.filter((f) => FACT_KINDS.test(f.kind)).length, facts));
   if (flags.some((f) => f.kind === 'placeholder')) checks.push({ level: 'bad', title: tr('Placeholder text left'), detail: tr('Replace the bracketed text before sending.') });
 
   if (layout.cvPages) {
@@ -281,12 +238,63 @@ export function assess(app, sources, layout = {}) {
   }
 
   const hits = coverage.filter((c) => c.hit).length;
-  return { checks, flags, coverage, stats: { letterWords, keywordHits: hits, keywordTotal: coverage.length } };
+  return { checks, flags, coverage, facts, stats: { letterWords, keywordHits: hits, keywordTotal: coverage.length } };
 }
 
-/** Builds the source texts used by assess(). */
-export function sourcesFor(app, memoryText, sample = '') {
-  const answers = (app.answers || []).map((a) => `${a.q}\n${a.a || ''}`).join('\n') + '\n' + (app.extraNotes || '');
-  const candidate = memoryText + '\n' + answers;
-  return { candidate, all: candidate + '\n' + ((app.job && app.job.text) || ''), sample };
+/** What identifies a finding, so that the user can say once and for all that it is right. */
+const flagKey = (f) => hashText(`${f.kind}|${loose(f.match)}`);
+
+/** The AI's open findings whose words still stand in the text. Lines may have moved since, so other fields are searched as well. */
+function aiFlags(app, fields) {
+  const out = [];
+  const all = { ...claimFields(app), ...fields };
+  for (const p of (app.checked && app.checked.problems) || []) {
+    const word = p.words.find((w) => (all[p.path] || '').includes(w));
+    const path = word ? p.path : Object.keys(all).find((k) => p.words.some((w) => w.length > 12 && all[k].includes(w)));
+    if (!path) continue;
+    const match = word || p.words.find((w) => all[path].includes(w));
+    const base = /^cv\.(?:experience|education|certifications)\.\d+$/.exec(path);
+    out.push({
+      path: base ? path + (path.includes('education') ? '.degree' : path.includes('certifications') ? '.name' : '.role') : path,
+      kind: 'ai', match, message: tr`"${match}" goes further than your material.`, why: p.why, line: p.line, cut: p.cut && (all[path] || '').includes(p.sentence) ? p.sentence : '',
+    });
+  }
+  return out;
+}
+
+/** How far the AI's fact check covers the documents as they are now: { state: none | failed | stale | done, open }. */
+export function factState(app) {
+  const c = app.checked;
+  if (!c) return { state: 'none', open: 0 };
+  if (c.failed) return { state: 'failed', open: 0 };
+  const seen = new Set(c.seen);
+  const open = Object.values(claimFields(app)).filter((t) => !seen.has(hashText(t))).length;
+  return { state: open ? 'stale' : 'done', open };
+}
+
+function factRow(app, n, { state, open }) {
+  const c = app.checked;
+  if (n) return { level: 'warn', title: n > 1 ? tr`${n} details to verify` : tr`${n} detail to verify`, detail: tr('JobMech could not find support for them in your material. They are listed below.') };
+  if (state === 'done') {
+    const fixed = c.fixed.length;
+    return {
+      level: 'ok', title: tr('Every claim was compared with your material'),
+      detail: !fixed ? tr('Nothing goes beyond what you told JobMech.') : fixed > 1 ? tr`${fixed} sentences went too far and were corrected. See below.` : tr`${fixed} sentence went too far and was corrected. See below.`,
+    };
+  }
+  if (state === 'failed') return { level: 'warn', title: tr('The fact check could not run'), detail: c.failed };
+  if (state === 'stale') return { level: 'info', title: open > 1 ? tr`${open} passages have changed since the fact check` : tr`${open} passage has changed since the fact check`, detail: tr('Names, numbers and dates match your material. The new wording has not been compared yet.') };
+  return { level: 'info', title: tr('Names, numbers and dates match your material'), detail: tr('Whether each sentence is true to it has not been checked yet.') };
+}
+
+/**
+ * Builds the source texts used by assess(). others: the names of employers from other applications.
+ * candidate: what the candidate told. gaps: what they said they do not have. job: the posting, which proves nothing about them.
+ */
+export function sourcesFor(app, memoryText, sample = '', others = []) {
+  const { mine, gaps } = splitGaps(memoryText);
+  const said = answersAsMaterial(app);
+  const candidate = mine + '\n' + said.mine;
+  const job = (app.job && app.job.text) || '';
+  return { candidate, gaps: [...gaps, ...said.gaps], job, all: `${memoryText}\n${said.mine}\n${job}`, sample, others };
 }

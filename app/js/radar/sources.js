@@ -58,12 +58,32 @@ const query = (o) => Object.entries(o).filter(([, v]) => v !== '' && v != null).
 const iso = (v) => { if (v == null || v === '') return ''; const t = typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : ''; };
 const web = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
 
-async function get(url, { method = 'GET', body, headers = {}, secret = '', signal, name, raw = false, gone = false } = {}) {
+// A site that stumbles for a moment is asked once more. Not a site that is really down: after a few of these within a
+// minute the rest of the search goes on without them, or a dead source would hold up everything.
+const stumbles = new Map();
+export const RETRY = { ms: 1500, perMinute: 3 };
+
+async function get(url, options = {}) {
+  const { name, signal } = options;
+  try { return await getOnce(url, options); } catch (e) {
+    const passing = e instanceof SourceError && (e.status >= 500 || e.lost || (e.status === 429 && e.wait > 0 && e.wait <= 10));
+    const recent = (stumbles.get(name) || []).filter((t) => Date.now() - t < 60000);
+    if (!passing || recent.length >= RETRY.perMinute) throw e;
+    stumbles.set(name, [...recent, Date.now()]);
+    await sleep(Math.max(RETRY.ms, (e.wait || 0) * 1000));
+    if (signal && signal.aborted) throw e;
+    return getOnce(url, options);
+  }
+}
+
+async function getOnce(url, { method = 'GET', body, headers = {}, secret = '', signal, name, raw = false, gone = false } = {}) {
   let r;
   try { r = await http({ url, method, body, headers: { Accept: raw ? '*/*' : 'application/json', ...headers }, secret, signal, timeoutMs: 25000 }); } catch (e) {
     if (e && e.name === 'AbortError') throw e;
     // the host words these for AI engines
-    throw new SourceError(/too long|timeout/i.test(e.raw || e.message) ? tr`${name} took too long to answer.` : /api key/i.test(e.raw || e.message) ? tr`The key for ${name} is missing or was saved for another address.` : tr`${name} could not be reached. Check your internet connection.`);
+    if (/too long|timeout/i.test(e.raw || e.message)) throw new SourceError(tr`${name} took too long to answer.`);
+    if (/api key/i.test(e.raw || e.message)) throw new SourceError(tr`The key for ${name} is missing or was saved for another address.`);
+    throw Object.assign(new SourceError(tr`${name} could not be reached. Check your internet connection.`), { lost: true });
   }
   if (r.status === 200) {
     if (raw) return r.body;
@@ -71,7 +91,7 @@ async function get(url, { method = 'GET', body, headers = {}, secret = '', signa
   }
   if (gone && (r.status === 404 || r.status === 410)) return null;
   if (r.status === 401 || r.status === 403) throw new SourceError(secret ? tr`${name} did not accept the key.` : tr`${name} refused the request. Try again later.`, r.status);
-  if (r.status === 429) throw new SourceError(tr`${name} wants a pause: too many requests. Try again later.`, 429);
+  if (r.status === 429) throw Object.assign(new SourceError(tr`${name} wants a pause: too many requests. Try again later.`, 429), { wait: +((r.headers || {})['retry-after']) || 0 });
   throw new SourceError(tr`${name} answered with error ${r.status}.`, r.status);
 }
 
