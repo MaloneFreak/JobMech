@@ -194,8 +194,8 @@ try {
     Cdp "(async()=>{const m=await import('/js/main.js'),h=await import('/js/host.js');await m.navigate('memory',{tab:'story'});const t=document.querySelector('.split-body textarea');t.value='Typed right before closing.';t.dispatchEvent(new Event('input',{bubbles:true}));h.call('app.quit');return 'bye'})()" | Out-Null
     Check 'the window closes right after typing' ($app.WaitForExit(10000))
     Check 'what was typed in the last moment is saved' ([IO.File]::ReadAllText("$data\memory.md").Contains('Typed right before closing.'))
-    $log = Get-Content "$data\logs\jobmech.log" -Raw
-    Check 'the page answered before the window closed' (-not $log.Contains('did not answer before closing'))
+    $late = @(Get-Content "$data\logs\jobmech.log" -ErrorAction SilentlyContinue | Where-Object { $_ -match 'did not answer before closing' })
+    Check 'the page answered before the window closed' ($late.Count -eq 0)
 
     # keys that this Windows account cannot decrypt
     [IO.File]::WriteAllText("$data\secrets.dat", 'encrypted by somebody else')
