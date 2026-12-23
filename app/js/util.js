@@ -60,6 +60,12 @@ export function deepSet(obj, path, value) {
 export const words = (s) => (String(s || '').trim().match(/\S+/g) || []).length;
 export const isoDate = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
+// Days are written 2026-12-23 and mean a day of the calendar here, not a moment in Greenwich.
+export const dayToDate = (day) => { const [y, m, d] = String(day).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+export const addDays = (day, n) => { const d = dayToDate(day); d.setDate(d.getDate() + n); return isoDate(d); };
+/** Days from `from` to `day`: 0 today, 1 tomorrow, -1 yesterday. */
+export const daysUntil = (day, from = isoDate()) => Math.round((dayToDate(day) - dayToDate(from)) / 86400000);
+
 export function relTime(iso) {
   const t = new Date(iso).getTime();
   if (!t) return '';
@@ -72,8 +78,14 @@ export function relTime(iso) {
 }
 
 export const shortDate = (iso) => {
-  const d = new Date(iso);
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? dayToDate(iso) : new Date(iso);      // a day has no time zone
   return isNaN(d) ? '' : d.toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+/** A day of these months, without the year: "30 Dec". */
+export const dayMonth = (iso) => {
+  const d = dayToDate(iso);
+  return Math.abs(d - Date.now()) > 300 * 86400000 ? shortDate(iso) : d.toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
 };
 
 /** File-name safe ASCII: "João Gonçalves" -> "Joao_Goncalves", "Müller & Söhne" -> "Mueller_Soehne". */

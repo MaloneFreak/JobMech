@@ -4,6 +4,7 @@
 import { store as disk, secrets } from '../host.js';
 import { clamp } from '../util.js';
 import { COUNTRIES, CODES, EDUCATION, countryOf } from './countries.js';
+import { GRADES, suggestGrades } from './grades.js';
 import { tr } from '../i18n.js';
 
 export const FILE = 'radar.json';
@@ -26,7 +27,7 @@ export function defaultProfile(country = 'de') {
   const c = countryOf(country);
   return {
     country: c.code, on: false, auto: true,
-    titles: [], also: [], types: [], places: [], anywhere: false, remote: false,
+    titles: [], also: [], levels: [], types: [], places: [], anywhere: false, remote: false,
     languages: [], skills: [], years: null, maxHours: null, needsVisa: false, education: '', pcd: false,
     never: { words: [], companies: [], agencies: false },
     wishes: '',
@@ -73,13 +74,18 @@ export function normalizeProfile(raw) {
   const never = p.never && typeof p.never === 'object' ? p.never : {};
   const src = p.sources && typeof p.sources === 'object' ? p.sources : {};
   const run = p.run && typeof p.run === 'object' ? p.run : {};
+  const types = c.types.map((t) => t.id).filter((id) => Array.isArray(p.types) && p.types.includes(id));
+  // A search of an older JobMech names no levels: they follow from the rest until the user chooses.
+  const levels = Array.isArray(p.levels) ? GRADES.map((g) => g.id).filter((id) => p.levels.includes(id))
+    : suggestGrades({ country: c.code, titles: list(p.titles, 6), wishes: String(p.wishes || ''), types, years: number(p.years, 0, 50), education: p.education });
   return {
     country: c.code,
     on: p.on === true,
     auto: p.auto !== false,
     titles: list(p.titles, 6),
     also: list(p.also, 12),
-    types: c.types.map((t) => t.id).filter((id) => Array.isArray(p.types) && p.types.includes(id)),
+    levels: levels.length === GRADES.length ? [] : levels,
+    types,
     places: (Array.isArray(p.places) ? p.places : []).filter((x) => x && text(x.name)).slice(0, 4).map((x) => ({
       name: text(x.name), km: number(x.km, 0, 200) ?? 30,
       ...(Number.isFinite(x.lat) && Number.isFinite(x.lon) ? { lat: x.lat, lon: x.lon } : {}),
@@ -116,7 +122,7 @@ export function normalizeProfile(raw) {
 export function applyProposal(profile, o) {
   const p = normalizeProfile(profile);
   const a = normalizeProfile({
-    country: p.country, education: String(o.education || '').toLowerCase(), titles: o.titles, also: o.also, types: o.types, skills: o.skills, years: o.years, maxHours: o.maxHours,
+    country: p.country, education: String(o.education || '').toLowerCase(), titles: o.titles, also: o.also, levels: Array.isArray(o.levels) && o.levels.length ? o.levels : undefined, wishes: p.wishes, types: o.types, skills: o.skills, years: o.years, maxHours: o.maxHours,
     languages: (Array.isArray(o.languages) ? o.languages : []).map((l) => (l ? { ...l, code: String(l.code || '').toLowerCase() } : l)),
     never: { words: o.never },
   });
@@ -129,6 +135,7 @@ export function applyProposal(profile, o) {
     if (!mine) p.languages.push(l);
     else if (!mine.level) mine.level = l.level;
   }
+  if (!p.levels.length) p.levels = a.levels;
   if (!p.types.length) p.types = a.types;
   if (p.years == null) p.years = a.years;
   if (p.maxHours == null) p.maxHours = a.maxHours;

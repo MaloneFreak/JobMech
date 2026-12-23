@@ -37,8 +37,16 @@ The app itself speaks English and Brazilian Portuguese.
   ("shorter", "put Power BI first"), switch colour, font and spacing, and go back to any earlier version.
 - **PDF and Word.** PDFs are printed from the very pages you see in the preview; `.docx` files are built
   natively and stay editable.
+- **Goes on where it broke off.** If the connection drops or the credit runs out while JobMech writes, the
+  parts that are finished are kept, and the next attempt pays only for the rest.
 - **Memory and tracker.** Your story, confirmed facts and known gaps live in one readable `memory.md`.
-  Every application keeps its status (draft, applied, interview, offer, rejected).
+  Every application keeps its status (draft, applied, interview, offer, rejected), the date of the interview
+  and the day to ask for news. What is due stands above the list, and JobMech reminds you of it.
+- **Messages to the employer.** Asking for news, saying thank you after the interview, asking again: as an
+  e-mail or a short message, in the language of the job, with the main point first. You read and send them
+  yourself.
+- **What works.** The response rate by country or kind of job, and the whole list as a CSV file for Excel.
+- **Trash.** A deleted application can be brought back for 30 days.
 - **Interview preparation.** Got invited? Open the application and JobMech predicts the questions this
   employer is likely to ask, with notes drawn from your own material for each one. Weak spots are
   named as such, and where your material has no answer yet it says so instead of making one up.
@@ -68,6 +76,15 @@ help with a visa, in Brazil more education than you have. The
 score is calculated on your computer by fixed rules, so a search costs no AI requests. Every reason
 quotes the sentence it comes from, and the report says how many ads were left out and why.
 
+You say which career levels you want: entry level, experienced, senior, or lead. An ad whose title names
+another one ("SR", "Pleno", "II", "Teamleiter") is left out. If only its text does, or if it insists on
+something you do not have, such as a finished degree, it moves to the weaker matches, which stay folded away
+until you ask for them. A search from an older version gets its levels from what you wrote and from your years
+of experience; you can change them under *Edit search*.
+
+A warning means that the ad says something that speaks against you. What the ad merely leaves open, for
+instance the town, stands in grey. It only misses the points that a town near you would have earned.
+
 | Source | Country | Key | What it adds |
 | --- | --- | --- | --- |
 | Arbeitsagentur | Germany | none | The Federal Employment Agency, the largest job board in Germany |
@@ -77,8 +94,9 @@ quotes the sentence it comes from, and the report says how many ads were left ou
 | Adzuna | both | free key | Ads collected from many other job boards. Recommended. Its ads come as excerpts, so open them to read the rest |
 | JSearch | both | free RapidAPI key | Google for Jobs; the free plan covers about six searches a day |
 
-While JobMech is open the Radar searches every three hours (you can switch this off); it does not run in
-the background. LinkedIn and Vagas.com.br are not sources, because their terms do not allow it.
+While JobMech is open the Radar searches every three hours (you can switch this off). Under *Settings,
+Background and reminders* you can let JobMech keep running next to the clock when its window is closed, and
+start it together with Windows. A Windows notification then tells you about new jobs that fit. LinkedIn and Vagas.com.br are not sources, because their terms do not allow it.
 
 In Brazil the Radar tells CLT, PJ, internships, trainee programmes and apprenticeships apart, leaves out
 talent pools, and shows jobs reserved for people with disabilities (PcD) only if you ask for them.
@@ -115,6 +133,9 @@ Model lists are fetched live from each provider, so nothing goes stale.
   `%APPDATA%\JobMech\data`. Every version of the program finds it there, wherever you unzip it.
 - **Portable use:** if a folder named `data` exists next to `JobMech.exe`, that folder is used instead
   (a USB stick, or an older copy that already keeps its data there).
+- **A backup a day:** JobMech writes one into `data\backups` by itself when something has changed, and keeps the
+  last seven and one for each month of the last half year. In *Settings, Data and about* you can go back to
+  one of those days and choose a second folder, on another drive or in your cloud storage, that gets a copy.
 - **Backup and restore:** *Settings, Data and about* writes everything into one `.zip` and reads it back.
   Restore also accepts the `data` folder of another JobMech copy. Whatever is replaced is first saved
   to `data\backups`. If a restore cannot be finished, everything is put back as it was.
@@ -170,7 +191,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1
 ```
 
 The runner builds the program into a temporary folder, starts it on an empty throw-away data folder and
-drives the real window through the debugging port. More than 590 checks, most of them in seventeen suites:
+drives the real window through the debugging port. More than 700 checks, most of them in nineteen suites:
 
 | Suite | What it covers |
 | --- | --- |
@@ -191,9 +212,12 @@ drives the real window through the debugging port. More than 590 checks, most of
 | `15-radar-brazil` | Ads in Portuguese, Gupy, two countries side by side, taking over a search from before there were countries |
 | `16-portuguese` | The dictionary against the code, every screen in Portuguese, dates, messages, what the AI is told |
 | `17-robustness` | Damaged files, work that is cancelled or left halfway, broken connections, two things at once, the keyboard |
+| `18-follow-up` | Daily backup, reminders, trash, going on after a failure, messages to the employer, response rate, CSV |
+| `19-radar-precision` | What the Radar must not show or say: other career levels, look-alike jobs, needless warnings |
 
 At the end the runner causes trouble on purpose: it closes the window in the middle of typing, damages the key
-file, blocks a restore halfway and kills the browser process behind the window.
+file, blocks a restore halfway and kills the browser process behind the window. It also closes the window while
+JobMech is to keep running, and starts it without one.
 
 Nothing is sent to the internet and no account is needed: the AI is either the built-in offline test
 engine or `tests\fake-ai.ps1`, a stand-in for a provider, for GitHub and for the job boards listening on

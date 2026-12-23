@@ -24,7 +24,7 @@ export const COUNTRIES = {
     },
   },
   br: {
-    code: 'br', name: 'Brazil', in: tr('in Brazil'), all: tr('all of Brazil'), market: 'BR', language: 'pt',
+    code: 'br', name: 'Brazil', in: tr('in Brazil'), all: tr('all of Brazil'), market: 'BR', language: 'pt', assumed: true,          // assumed: ads need not ask for the language, everybody there speaks it
     sources: ['gupy', 'companies', 'adzuna', 'jsearch'],
     adzuna: 'https://www.adzuna.com.br',
     types: [

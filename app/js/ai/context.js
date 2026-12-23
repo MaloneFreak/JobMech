@@ -14,6 +14,7 @@ const EXPECTED_OUT = {
   interview: 2200,
   'interview-part1': 1150,
   'interview-part2': 1150,
+  message: 500,
   digest: 1100,
   tidy: 900,
 };

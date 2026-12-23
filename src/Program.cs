@@ -33,6 +33,7 @@ namespace JobMech
         public static string WebViewDir;
         public static bool DevMode;
         public static bool CustomDataDir;
+        public static bool Background;         // started with Windows: runs next to the clock, without a window
         public static int DebugPort;
 
         [DllImport("shell32.dll")]
@@ -55,6 +56,7 @@ namespace JobMech
             foreach (string a in args)
             {
                 if (a == "--dev") DevMode = true;
+                else if (a == "--background") Background = true;
                 else if (a.StartsWith("--data-dir=")) dataArg = a.Substring(11).Trim('"');
                 else if (a.StartsWith("--debug-port=")) { int.TryParse(a.Substring(13), out DebugPort); DevMode = true; }
                 else if (a.StartsWith("--print-data-dir=")) printTo = a.Substring(17).Trim('"');
@@ -86,7 +88,7 @@ namespace JobMech
             EventWaitHandle activate = new EventWaitHandle(false, EventResetMode.AutoReset, instanceKey + ".Activate");
             if (!isFirst)
             {
-                try { activate.Set(); } catch { }
+                try { if (!Background) activate.Set(); } catch { }
                 return 0;
             }
 

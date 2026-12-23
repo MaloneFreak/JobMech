@@ -3,6 +3,8 @@ import * as store from './store.js';
 import { state, statusOf } from './store.js';
 import { h, ic, mount, toast, clear, pressable, confirmDialog } from './ui.js';
 import { app as hostApp, on, damaged } from './host.js';
+import { showWith, startDaily, announceJobs, tellBackground } from './daily.js';
+import { dueCount } from './tracker.js';
 import { activeConfig, readiness } from './ai/client.js';
 import { country } from './countries.js';
 import { flushPending } from './util.js';
@@ -76,10 +78,10 @@ export async function refreshAi() {
   return shell.aiOk;
 }
 
-export function openApp(id) {
+export function openApp(id, params = {}) {
   const s = state.apps.find((a) => a.id === id);
   if (!s) return;
-  if (s.hasDocs) navigate('studio', { id });
+  if (s.hasDocs) navigate('studio', { id, ...params });
   else navigate('compose', { id });
 }
 
@@ -88,8 +90,8 @@ export function openApp(id) {
 function renderSide() {
   const r = shell.route;
   const cfg = activeConfig();
-  const navBtn = (name, icon, label, count) => h('button' + (r.name === name ? '.on' : ''), { onclick: () => navigate(name), title: label },
-    ic(icon, 17), h('span', label), count != null ? h('span.count', String(count)) : null);
+  const navBtn = (name, icon, label, count, due = 0) => h('button' + (r.name === name ? '.on' : ''), { onclick: () => navigate(name), title: due ? label + ' · ' + (due === 1 ? tr`${due} step is due` : tr`${due} steps are due`) : label },
+    ic(icon, 17), h('span', label), count != null ? h('span.count' + (due ? '.due' : ''), String(count)) : null);
 
   const q = shell.query.trim().toLowerCase();
   const list = state.apps.filter((a) => !q || (a.title + ' ' + a.company).toLowerCase().includes(q));
@@ -115,7 +117,7 @@ function renderSide() {
     h('div.side-pad', h('button.btn.btn-accent.btn-block.new-btn', { onclick: () => navigate('compose', { fresh: true }), title: tr('New application') }, ic('plus', 16), h('span', tr('New application')))),
     h('nav.nav',
       navBtn('radar', 'target', 'Radar', radar.unseen() || null),
-      navBtn('applications', 'list', tr('Applications'), state.apps.length || null),
+      navBtn('applications', 'list', tr('Applications'), dueCount(state.apps) || state.apps.length || null, dueCount(state.apps)),
       navBtn('memory', 'database', tr('Memory')),
       navBtn('settings', 'sliders', tr('Settings'))),
     h('div.side-label', h('span.eyebrow', tr('Recent'))),
@@ -132,23 +134,38 @@ function renderSide() {
 // ---------------------------------------------------------------------------------- the end of the program
 
 // JobMech.exe asks before it closes the window: what was typed a moment ago still has to reach the disk.
+// `quit`: the program is to end. Otherwise only the window was closed, and with "keep running" that just hides it.
 let asking = false;
-on('app.closing', async () => {
+on('app.closing', async (d) => {
   if (asking) { hostApp.closeAnswer(true).catch(() => {}); return; }
   asking = true;
   let stay = false;
+  const hide = !(d && d.quit) && !!(state.settings && state.settings.background.on);
   try {
-    if (state.writing) {
+    if (state.writing && !hide) {
       hostApp.closeAnswer(true).catch(() => {});                    // stop waiting, the user decides
-      stay = !(await confirmDialog(tr('Close JobMech now?'), tr('The AI is still writing your documents. What it has written so far would be lost.'), { ok: tr('Close anyway'), cancel: tr('Keep writing'), danger: true }));
+      stay = !(await confirmDialog(tr('Close JobMech now?'), tr('The AI is still writing your documents. The part it is working on would be lost; finished parts are kept for the next attempt.'), { ok: tr('Close anyway'), cancel: tr('Keep writing'), danger: true }));
     }
     if (!stay) {
       const el = document.activeElement;
       if (el && el.isContentEditable) el.blur();                    // text on the page counts once it is left
       await flushPending();
+      if (hide) await tellBackground().catch(() => {});
     }
-  } finally { asking = false; hostApp.closeAnswer(stay).catch(() => {}); }
+  } finally { asking = false; hostApp.closeAnswer(stay, hide).catch(() => {}); }
 });
+
+// ---------------------------------------------------------------------------------- notifications
+
+/** Opens what a notification was about: 'radar:br', 'app:<id>' or 'applications'. */
+export async function goTo(route) {
+  if (state.writing || !state.settings.onboarded) return;
+  const [name, id] = String(route || '').split(':');
+  if (name === 'radar') await navigate('radar', id ? { country: id } : {});
+  else if (name === 'app' && state.apps.some((a) => a.id === id)) openApp(id, { tab: 'job' });
+  else if (name) await navigate('applications');
+}
+on('app.notified', (d) => { goTo(d && d.route).catch(() => {}); });
 
 /** Names the files that could not be read. A copy of each is in backups\damaged, so nothing is lost for good. */
 export function reportDamage() {
@@ -176,6 +193,7 @@ async function boot() {
     applyTheme();
     store.subscribe((what) => { if (what === 'apps' || what === 'settings') renderSide(); });
     window.addEventListener('focus', () => { store.reloadMemory().catch(() => {}); });
+    hostApp.background(state.settings.background.on).catch(() => {});
     await radar.load().catch((e) => hostApp.log('ERROR', 'Radar: ' + (e && e.message ? e.message : e)));
     radar.subscribe((what) => { if (what !== 'progress') renderSide(); });
     await refreshAi();
@@ -196,15 +214,23 @@ async function boot() {
     }
     await navigate('compose');
     window.__jobmechReady = true;
+    showWith(goTo);
     // Quietly, at most once a day, and never in developer mode (the tests stay offline).
-    if (!state.info.dev) { checkForUpdate().then(() => renderSide()).catch(() => {}); radar.startAuto(); }
+    if (!state.info.dev) { checkForUpdate().then(() => renderSide()).catch(() => {}); radar.startAuto(announceJobs); startDaily(); keepAutostart(); }
   } catch (e) {
     console.error(e);
     hostApp.log('FATAL', 'Boot failed: ' + (e && e.stack ? e.stack : e));
     const msg = document.getElementById('boot-msg');
     if (msg) { msg.textContent = tr('JobMech could not start: ') + (e && e.message ? e.message : e); msg.style.color = 'var(--bad)'; }
     window.__jobmechReady = 'error';
+    hostApp.background(false).catch(() => {});               // started without a window: this has to be seen
   }
+}
+
+/** After an update in a new folder, "start with Windows" has to start the new copy. */
+async function keepAutostart() {
+  const a = await hostApp.autostart().catch(() => null);
+  if (a && a.on && !a.current) await hostApp.autostart(true).catch(() => {});
 }
 
 boot();

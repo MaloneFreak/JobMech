@@ -6,7 +6,7 @@ import { store as disk } from '../host.js';
 import { isoDate, sleep } from '../util.js';
 import { FILE, loadSearches, saveSearches, defaultProfile, normalizeProfile, missing, keyInfo, removeKey } from './profile.js';
 import { CODES, countryOf } from './countries.js';
-import { judge, OUT_TEXT, ageDays } from './match.js';
+import { judge, OUT_TEXT, RULES, ageDays } from './match.js';
 import { fold, cleanTitle, htmlToText } from './text.js';
 import { findTown, townLabel, readPlace, distanceKm } from './places.js';
 import { READ, SOURCES, details, geocode, pool } from './sources.js';
@@ -59,13 +59,13 @@ export async function load() {
     R.jobs = f && Array.isArray(f.jobs) ? f.jobs.filter((j) => j && j.id && j.title && j.verdict) : [];
     R.seen = f && f.seen && typeof f.seen === 'object' ? f.seen : {};
     R.queue = f && Array.isArray(f.queue) ? f.queue.filter((j) => j && j.id && j.detail) : [];
-    if (R.jobs.length && (f.lang || 'en') !== uiLang()) rejudge(R);        // the reasons are sentences: write them in today's language
+    if (R.jobs.length && ((f.lang || 'en') !== uiLang() || f.rules !== RULES)) rejudge(R);        // the reasons are sentences: write them in today's language, by today's rules
   }));
   radar.ready = true;
   emit('jobs');
 }
 
-const saveJobs = (R = here()) => disk.writeJson(jobsFile(R.country), { v: 1, lang: uiLang(), jobs: R.jobs, seen: R.seen, queue: R.queue });
+const saveJobs = (R = here()) => disk.writeJson(jobsFile(R.country), { v: 1, lang: uiLang(), rules: RULES, jobs: R.jobs, seen: R.seen, queue: R.queue });
 export async function saveRun() { await saveSearches({ country: radar.country, usage: radar.usage, searches: Object.fromEntries(CODES.map((c) => [c, all[c].profile])) }); }
 
 /** Shows the Radar of another country. */
@@ -80,11 +80,11 @@ export async function switchCountry(country) {
 export function starter(country) {
   const from = active().map((c) => all[c].profile)[0];
   if (!from) return normalizeProfile(all[country].profile);
-  const { languages, skills, years } = from;
-  return normalizeProfile({ ...defaultProfile(country), languages, skills, years, sources: { adzunaId: from.sources.adzunaId } });
+  const { languages, skills, years, levels } = from;
+  return normalizeProfile({ ...defaultProfile(country), languages, skills, years, levels, sources: { adzunaId: from.sources.adzunaId } });
 }
 
-const criteria = (p) => JSON.stringify([p.titles, p.also, p.types, p.places.map((x) => [x.name, x.km]), p.anywhere, p.remote, p.languages, p.skills, p.years, p.maxHours, p.needsVisa, p.education, p.pcd, p.never, p.sources, p.follow]);
+const criteria = (p) => JSON.stringify([p.titles, p.also, p.levels, p.types, p.places.map((x) => [x.name, x.km]), p.anywhere, p.remote, p.languages, p.skills, p.years, p.maxHours, p.needsVisa, p.education, p.pcd, p.never, p.sources, p.follow]);
 
 /**
  * Stores a changed search profile. Places get their coordinates, everything already found is judged again, and what had
@@ -160,6 +160,9 @@ export async function linkApp(id, appId) {
   await saveJobs(owner(id));
   emit('jobs');
 }
+
+/** The advert an application was made from, or ''. */
+export const jobOf = (appId) => { for (const R of Object.values(all)) { const j = R.jobs.find((x) => x.appId === appId); if (j) return j.id; } return ''; };
 
 export async function hideCompany(name) {
   const p = radar.profile;
@@ -383,7 +386,7 @@ async function run(signal, R, { boards } = {}) {
   // 5. adverts that went offline leave the list; a saved one stays and says so
   step(tr('Checking which ads are still online'));
   for (const j of R.jobs) for (const b of present) if (b.prefix.length > 4 && j.id.startsWith(b.prefix)) { j.checkedAt = started; j.closed = !b.ids.has(j.id); }
-  const stale = R.jobs.filter((j) => j.detail && !j.closed && j.status !== 'hidden' && j.verdict.band !== 'weak' && daysSince(j.checkedAt) > 1).sort((a, b) => a.checkedAt.localeCompare(b.checkedAt)).slice(0, 25);
+  const stale = R.jobs.filter((j) => j.detail && !j.closed && j.status !== 'hidden' && daysSince(j.checkedAt) > 1).sort((a, b) => (a.verdict.band === 'weak') - (b.verdict.band === 'weak') || a.checkedAt.localeCompare(b.checkedAt)).slice(0, 25);
   await pool(stale, 3, async (j) => {
     try { const d = await details(j, signal); j.closed = !!d.gone; j.checkedAt = started; } catch (e) { if (e && e.name === 'AbortError') throw e; }
   });
@@ -445,10 +448,17 @@ export function due(p = radar.profile) {
   return daysSince(p.run.last) * 24 >= (offline ? 0.25 : EVERY_HOURS);
 }
 
+/** What the latest search of a country has brought, best first. */
+export const freshJobs = (country) => { const R = all[country]; const r = R.profile.run.report; return r ? listJobs('open', R).filter((j) => j.foundAt === r.at) : []; };
+
 let timer = null;
-export function startAuto() {
+/** onFound(country, jobs) is called after a search that ran by itself. */
+export function startAuto(onFound = () => {}) {
   if (timer) return;
-  const tick = () => { if (!radar.running) for (const country of CODES) if (due(all[country].profile)) search({ country }).catch(() => {}); };
+  const tick = () => {
+    if (radar.running) return;
+    for (const country of CODES) if (due(all[country].profile)) search({ country }).then(() => onFound(country, freshJobs(country))).catch(() => {});
+  };
   setTimeout(tick, 15000);
   timer = setInterval(tick, 5 * 60000);
 }

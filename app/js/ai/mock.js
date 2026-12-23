@@ -100,11 +100,18 @@ const INTERVIEW = {
 const SEARCH = {
   titles: ['Controlling', 'Financial analyst'], also: ['Controller', 'Finanzanalyst', 'Reporting', 'Accounting'],
   skills: ['Excel', 'Power BI', 'SQL', 'DATEV', 'excel'], languages: [{ code: 'de', level: 'native' }, { code: 'en', level: 'C1' }, { code: 'xx', level: 'B1' }],
-  years: 2, types: ['student'], place: 'Hamburg', maxHours: 20, needsVisa: false, never: ['Vertrieb'],
+  years: 2, levels: ['entry', 'mid'], types: ['student'], place: 'Hamburg', maxHours: 20, needsVisa: false, never: ['Vertrieb'],
 };
 const SEARCH_BR = {
   titles: ['Enfermeira'], also: ['Enfermeiro', 'Enfermeiro assistencial', 'Registered nurse'], skills: ['Curativos', 'Excel'], languages: [{ code: 'pt', level: 'native' }, { code: 'en', level: 'B1' }],
-  years: 3, types: ['full'], place: 'Belo Horizonte', anywhere: false, maxHours: null, needsVisa: true, never: ['Vendas'], education: 'superior',
+  years: 3, levels: ['entry', 'mid', 'manager'], types: ['full'], place: 'Belo Horizonte', anywhere: false, maxHours: null, needsVisa: true, never: ['Vendas'], education: 'superior',
+};
+
+// Planted: a dash, a label in the subject.
+const MESSAGE = {
+  subject: 'Betreff: Bewerbung als Werkstudentin Controlling, Stand', salutation: 'Sehr geehrte Frau Albers,',
+  paragraphs: ['gibt es schon eine Entscheidung zu meiner Bewerbung als Werkstudentin Controlling & Reporting?', 'Die monatlichen Kostenberichte für 14 Kostenstellen erstelle ich heute bei Hansa Freight Services – genau diese Aufgabe nennt Ihre Ausschreibung.', 'Für ein kurzes Gespräch habe ich in den nächsten Tagen Zeit.'],
+  closing: 'Mit freundlichen Grüßen',
 };
 
 const between = (text, a, b) => {
@@ -116,11 +123,18 @@ const between = (text, a, b) => {
 
 /** The latest requests, so that the tests can check what the AI is told. */
 export const requests = [];
+/** task: error. The next request for that task fails with it, once. */
+export const failNext = {};
 
 export function mockReply(o) {
   const task = o.task || '';
   requests.push({ task, system: o.system || '', user: o.user || '' });
   if (requests.length > 30) requests.shift();
+  if (failNext[task]) {
+    const error = failNext[task];
+    delete failNext[task];
+    throw error;
+  }
   if (task === 'ping') return 'OK';
   if (task === 'digest') {
     const chunk = between(o.user, '"""\n', '\n"""');
@@ -133,6 +147,7 @@ export function mockReply(o) {
   if (task === 'interview') return JSON.stringify(INTERVIEW);
   if (task === 'interview-part1') return JSON.stringify({ pitch: INTERVIEW.pitch, questions: INTERVIEW.questions.slice(0, 3) });
   if (task === 'interview-part2') return JSON.stringify({ questions: INTERVIEW.questions.slice(3), ask: INTERVIEW.ask, watch: INTERVIEW.watch });
+  if (task === 'message') return JSON.stringify(MESSAGE);
   if (task === 'edit') {
     let fields = {};
     try { fields = JSON.parse(between(o.user, 'to the cover letter.\n', '\n\nGo through every field')); } catch { /* ignore */ }

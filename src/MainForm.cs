@@ -26,6 +26,12 @@ namespace JobMech
         private bool closeNow;                 // everything is saved, or the page did not answer in time
         private System.Windows.Forms.Timer closeWait;
         private readonly List<DateTime> restarts = new List<DateTime>();
+        private bool quitting;                 // the program is asked to end, not just the window to close
+        private bool startHidden;              // started with Windows: no window until the user wants one
+        private bool started;
+        private NotifyIcon tray;
+        private bool trayWanted;               // the icon stays; otherwise it only shows while a message does
+        private string notifyRoute = "";
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -53,6 +59,21 @@ namespace JobMech
 
             Load += OnLoad;
             FormClosing += OnFormClosing;
+            FormClosed += delegate { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } };
+            startHidden = Program.Background;
+        }
+
+        /// <summary>The first time the window would appear is the start of the program. In the background it stays away, and the page is loaded all the same.</summary>
+        protected override void SetVisibleCore(bool value)
+        {
+            if (value && startHidden)
+            {
+                startHidden = false;
+                if (!IsHandleCreated) CreateHandle();
+                BeginInvoke((MethodInvoker)delegate { OnLoad(this, EventArgs.Empty); });
+                value = false;
+            }
+            base.SetVisibleCore(value);
         }
 
         private void AddBrowser()
@@ -71,6 +92,7 @@ namespace JobMech
 
         public void BringToFront2()
         {
+            if (!Visible) Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
             BringToFront();
@@ -138,19 +160,83 @@ namespace JobMech
             closeWait.Tick += delegate
             {
                 Log.Write("WARN", "The page did not answer before closing.");
-                CloseAnswer(false);
+                CloseAnswer(false, false);
             };
             closeWait.Start();
-            Emit("app.closing", null);
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["quit"] = quitting;
+            Emit("app.closing", d);
         }
 
-        public void CloseAnswer(bool stay)
+        /// <summary>stay: the window stays open. hide: it goes away, and the program keeps running next to the clock.</summary>
+        public void CloseAnswer(bool stay, bool hide)
         {
             if (closeWait != null) { closeWait.Dispose(); closeWait = null; }
-            if (stay || closeNow) return;
+            if (closeNow) return;
+            if (stay) { quitting = false; return; }
+            if (hide && trayWanted && !quitting) { SavePlacement(); Hide(); return; }
             closeNow = true;
             BeginInvoke((MethodInvoker)Close);
         }
+
+        /// <summary>Ends the program, also when closing the window would only hide it.</summary>
+        public void Quit()
+        {
+            quitting = true;
+            Close();
+        }
+
+        // ---------------------------------------------------------------- next to the clock
+
+        /// <summary>The icon next to the clock: while JobMech may run without a window it has to be visible that it does, and how to end it.</summary>
+        public void SetTray(bool on, string open, string quit)
+        {
+            trayWanted = on;
+            if (!on)
+            {
+                if (tray != null) tray.Visible = false;
+                if (!Visible) BringToFront2();         // never without a window and without an icon
+                return;
+            }
+            NeedTray();
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add(open, null, delegate { BringToFront2(); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(quit, null, delegate { Quit(); });
+            ContextMenuStrip old = tray.ContextMenuStrip;
+            tray.ContextMenuStrip = menu;
+            if (old != null) old.Dispose();
+            tray.Visible = true;
+        }
+
+        private void NeedTray()
+        {
+            if (tray != null) return;
+            tray = new NotifyIcon();
+            tray.Icon = Icon;
+            tray.Text = "JobMech";
+            tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) BringToFront2(); };
+            tray.BalloonTipClicked += delegate
+            {
+                BringToFront2();
+                Dictionary<string, object> d = new Dictionary<string, object>();
+                d["route"] = notifyRoute;
+                Emit("app.notified", d);
+                if (!trayWanted) tray.Visible = false;
+            };
+            tray.BalloonTipClosed += delegate { if (!trayWanted) tray.Visible = false; };
+        }
+
+        /// <summary>A Windows notification. A click on it opens the window and hands `route` to the page.</summary>
+        public void Notify(string title, string text, string route)
+        {
+            NeedTray();
+            notifyRoute = route ?? "";
+            tray.Visible = true;
+            tray.ShowBalloonTip(15000, Cut(title, 60), Cut(string.IsNullOrEmpty(text) ? " " : text, 250), ToolTipIcon.None);
+        }
+
+        private static string Cut(string s, int max) { return s.Length <= max ? s : s.Substring(0, max - 3) + "..."; }
 
         public void ApplyCaptionTheme(bool dark, Color bg, Color fg)
         {
@@ -176,6 +262,8 @@ namespace JobMech
 
         private async void OnLoad(object sender, EventArgs e)
         {
+            if (started) return;                   // in the background: when the window is shown for the first time
+            started = true;
             try
             {
                 try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
@@ -199,6 +287,7 @@ namespace JobMech
         private void StartFailed(Exception ex)
         {
             Log.Write("FATAL", "WebView2 start failed: " + ex);
+            if (!Visible) { closeNow = true; Close(); return; }      // started with Windows: no box out of nowhere
             MessageBox.Show(this, Program.Say("JobMech could not start its window engine (WebView2).", "O JobMech n\u00E3o conseguiu abrir a janela (WebView2).") + "\n\n" + ex.Message,
                 "JobMech", MessageBoxButtons.OK, MessageBoxIcon.Error);
             closeNow = true;
@@ -207,7 +296,8 @@ namespace JobMech
 
         private async Task StartBrowser()
         {
-            string browserArgs = "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI --no-first-run";
+            // Without a window the page still has work to do (the Radar), and at full speed.
+            string browserArgs = "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI --no-first-run --disable-background-timer-throttling";
             if (Program.DebugPort > 0) browserArgs += " --remote-debugging-port=" + Program.DebugPort + " --remote-allow-origins=*";
 
             Directory.CreateDirectory(Program.WebViewDir);
@@ -403,6 +493,15 @@ namespace JobMech
                 ThreadPool.QueueUserWorkItem(delegate
                 {
                     try { Reply(id, services.HttpRequest(p)); }
+                    catch (Exception ex) { ReplyError(id, ex); }
+                });
+                return;
+            }
+            if (method == "data.copyBackup")
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { Reply(id, services.CopyBackup()); }
                     catch (Exception ex) { ReplyError(id, ex); }
                 });
                 return;

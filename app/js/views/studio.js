@@ -1,5 +1,5 @@
 // The studio: paged preview of both documents, inline editing, review, AI refinements, design and export.
-import { state, getApp, saveApp, removeApp, STATUSES, statusOf, memoryForAi, activeSample } from '../store.js';
+import { state, getApp, saveApp, moveTo, TRASH_DAYS, STATUSES, statusOf, memoryForAi, activeSample } from '../store.js';
 import { h, ic, mount, clear, toast, menu, confirmDialog, segmented, switchEl, field, busy, pressable } from '../ui.js';
 import { renderDoc, markFlags, LAYOUT_SCALE } from '../docs/render.js';
 import { assess, sourcesFor, sanitize } from '../humanizer.js';
@@ -8,6 +8,10 @@ import { LANGS, docNames, langName } from '../doclang.js';
 import { PALETTES, FONTS, DENSITY } from '../palettes.js';
 import { exportDocs } from '../docs/export.js';
 import { runGeneration, commitMemory } from './generate.js';
+import { trashApp } from './applications.js';
+import { setInterview, tellFollowUp } from './dates.js';
+import { messagesPart } from './messages.js';
+import { JOB_TYPES, jobTypeLabel, jobTypeOf } from '../tracker.js';
 import { humanize, refine, prepareInterview, interviewText, INTERVIEW_CATEGORIES } from '../ai/pipeline.js';
 import { readiness } from '../ai/client.js';
 import { deepGet, deepSet, debounce, shortDate, isoDate, clone } from '../util.js';
@@ -25,7 +29,7 @@ export async function mount$(root, params, shell) {
 
   // target: the document that "Refine" changes while both are on screen; instruction: what was typed there so far;
   // working: the AbortController of the AI work that is running
-  const ui = { mode: 'cv', target: 'cv', zoom: 'fit', tab: params.tab || 'review', quality: null, layout: {}, instruction: '', working: null };
+  const ui = { mode: 'cv', target: 'cv', zoom: 'fit', tab: params.tab || 'review', part: params.part || 'prepare', message: { kind: params.kind || '' }, quality: null, layout: {}, instruction: '', working: null };
   let left = false;
   let deleted = false;
   const save = () => (deleted ? Promise.resolve() : saveApp(app).catch((e) => { toast(e.message, { type: 'bad' }); }));
@@ -257,13 +261,13 @@ export async function mount$(root, params, shell) {
   }
 
   function setStatus(id) {
-    app.status = id;
-    if (id === 'applied' && !app.appliedAt) app.appliedAt = isoDate();
+    moveTo(app, id);
     save();
     renderBar();
     renderInspector();
+    if (id === 'applied') tellFollowUp(app, () => { ui.tab = 'job'; renderInspector(); });
     if (id === 'interview' && !app.interview) {
-      toast(tr('An interview coming up? JobMech can prepare you for it.'), { type: 'info', ms: 9000, action: { label: tr('Prepare'), fn: () => { ui.tab = 'interview'; renderInspector(); } } });
+      toast(tr('An interview coming up? JobMech can prepare you for it.'), { type: 'info', ms: 9000, action: { label: tr('Prepare'), fn: () => { ui.tab = 'interview'; ui.part = 'prepare'; renderInspector(); } } });
     }
   }
 
@@ -292,12 +296,12 @@ export async function mount$(root, params, shell) {
   }
 
   async function del() {
-    const ok = await confirmDialog(tr('Delete this application?'), tr`"${app.title}" and its documents will be removed from JobMech. Files you already saved elsewhere stay where they are.`, { ok: tr('Delete'), danger: true });
+    const ok = await confirmDialog(tr('Delete this application?'), tr`"${app.title}" and its documents go to the trash and can be brought back for ${TRASH_DAYS} days. Files you already saved elsewhere stay where they are.`, { ok: tr('Delete'), danger: true });
     if (!ok) return;
     deleted = true;                                  // nothing that still waits to be saved may bring it back
     persist.cancel();
     if (ui.working) ui.working.abort();
-    try { await removeApp(app.id); } catch (e) { deleted = false; toast(e.message, { type: 'bad' }); return; }
+    try { await trashApp(app.id, app.title, () => { shell.navigate('studio', { id: app.id }); }); } catch (e) { deleted = false; toast(e.message, { type: 'bad' }); return; }
     shell.navigate('applications');
   }
 
@@ -311,8 +315,15 @@ export async function mount$(root, params, shell) {
     if (ui.tab === 'review') reviewTab(q);
     else if (ui.tab === 'refine') refineTab();
     else if (ui.tab === 'design') designTab();
-    else if (ui.tab === 'interview') interviewTab();
+    else if (ui.tab === 'interview') talkTab();
     else jobTab();
+  }
+
+  // Everything between the application and the decision: getting ready for the interview, and the messages around it.
+  function talkTab() {
+    body.appendChild(h('div', segmented([{ value: 'prepare', label: tr('Preparation') }, { value: 'messages', label: tr('Messages') }], ui.part, (v) => { ui.part = v; renderInspector(); })));
+    if (ui.part === 'messages') messagesPart(body, app, ui, { work, save, persist, left: () => left, renderInspector });
+    else interviewTab();
   }
 
   // Once there is an interview: the questions to expect, each with the candidate's own material to answer it.
@@ -525,10 +536,17 @@ export async function mount$(root, params, shell) {
     const statusSel = h('select.select', STATUSES.map((s) => h('option', { value: s.id, selected: s.id === app.status }, s.label)));
     statusSel.addEventListener('change', () => setStatus(statusSel.value));
     const applied = h('input.input', { type: 'date', value: app.appliedAt || '' });
-    applied.addEventListener('change', () => { app.appliedAt = applied.value; persist(); });
+    applied.addEventListener('change', () => { app.appliedAt = applied.value; for (const t of app.trail || []) if (t.status === 'applied') t.at = applied.value; persist(); });
+    const news = h('input.input', { type: 'date', value: app.followUpAt || '' });
+    news.addEventListener('change', () => { app.followUpAt = news.value; persist(); });
+    const talk = h('input.input', { type: 'datetime-local', value: app.interviewAt || '' });
+    talk.addEventListener('change', () => { const was = app.status; setInterview(app, talk.value); save(); if (app.status !== was) { renderBar(); renderInspector(); } });
+    const guess = jobTypeOf({ ...app, jobType: '', contract: an && an.job ? an.job.contract : '' });
+    const typeSel = h('select.select', h('option', { value: '', selected: !app.jobType }, guess ? tr`${jobTypeLabel(guess)} (from the posting)` : jobTypeLabel('')), JOB_TYPES.map((t) => h('option', { value: t.id, selected: t.id === app.jobType }, t.label)));
+    typeSel.addEventListener('change', () => { app.jobType = typeSel.value; save(); });
     const url = h('input.input', { type: 'url', placeholder: 'https://', value: app.url || '' });
     url.addEventListener('input', () => { app.url = url.value.trim(); persist(); });
-    const notes = h('textarea.textarea', { rows: 3, placeholder: tr('Contact names, interview dates, salary range...') });
+    const notes = h('textarea.textarea', { rows: 3, placeholder: tr('Contact names, what was talked about, salary range...') });
     notes.value = app.notes || '';
     notes.addEventListener('input', () => { app.notes = notes.value; persist(); });
     const titleIn = h('input.input', { value: app.title || '' });
@@ -538,7 +556,9 @@ export async function mount$(root, params, shell) {
 
     body.appendChild(h('div.col.gap-12',
       h('div.grid-2', field(tr('Status'), statusSel), field(tr('Applied on'), applied)),
-      field(tr('Job title'), titleIn), field(tr('Company'), compIn),
+      field(tr('Interview'), talk),
+      h('div.row', { style: { alignItems: 'flex-end' } }, h('div.grow', field(tr('Ask for news on'), news)), h('button.btn.btn-sm', { onclick: () => { ui.tab = 'interview'; ui.part = 'messages'; renderInspector(); } }, ic('mail', 14), tr('Write a message'))),
+      field(tr('Job title'), titleIn), field(tr('Company'), compIn), field(tr('Kind of job'), typeSel),
       field(tr('Link to the posting'), url), field(tr('Notes'), notes)));
 
     const files = (app.exports || []).slice(0, 6);

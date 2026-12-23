@@ -6,7 +6,7 @@ import { ping } from '../ai/client.js';
 import { secrets, http, app as hostApp, fs, call } from '../host.js';
 import { PALETTES, FONTS, DENSITY } from '../palettes.js';
 import { applyTheme } from '../main.js';
-import { backupNow, bringOver, dataPlaceText } from './dataio.js';
+import { backupNow, bringOver, dailyPanel, dataPlaceText } from './dataio.js';
 import { checkForUpdate, available } from '../update.js';
 import { radar } from '../radar/engine.js';
 import { tr, uiLang, UI_LANGUAGES } from '../i18n.js';
@@ -320,6 +320,35 @@ function localPanel(shell) {
   return el;
 }
 
+// ---------------------------------------------------------------------------------- what JobMech does by itself
+
+function alertsPanel() {
+  const s = state.settings;
+  const el = h('div');
+  const fail = (e) => { toast(e.message || String(e), { type: 'bad' }); paint().catch(() => {}); };
+  const change = (fn) => (v) => Promise.resolve(fn(v)).then(() => saveSettings()).then(paint).catch(fail);
+  const line = (sw, text) => h('div', sw, h('div.tiny.muted.mt-4', text));
+  const paint = async () => {
+    const auto = await hostApp.autostart().catch(() => ({ on: false }));
+    const days = h('select.select.select-sm', { style: { width: '150px' } }, [0, 3, 5, 7, 10, 14, 21].map((n) => h('option', { value: String(n), selected: n === s.followUp.days }, n ? tr`${n} days` : tr('Never'))));
+    days.addEventListener('change', () => change((v) => { s.followUp.days = v; })(Number(days.value)));
+    mount(el,
+      h('div.section', h('div.h2', tr('In the background')), h('div.desc', tr('The Radar searches every three hours, but only while JobMech is running. In the background it keeps running when you close the window, with an icon next to the clock.')),
+        h('div.card.card-pad.col.gap-16',
+          line(switchEl(s.background.on, change(async (v) => { s.background.on = v; await hostApp.background(v); if (!v && auto.on) await hostApp.autostart(false); }), tr('Keep running when the window is closed')), tr('A click on the icon brings the window back. To end JobMech, right-click the icon and choose Quit.')),
+          line(switchEl(auto.on, change(async (v) => { await hostApp.autostart(v); if (v && !s.background.on) { s.background.on = true; await hostApp.background(true); } }), tr('Start with Windows, without a window')), tr('New jobs are then found also on days when you do not open JobMech.')))),
+      h('div.section', h('div.h2', tr('Notifications')), h('div.desc', tr('Short messages from Windows. They are made on this computer, nothing is sent anywhere.')),
+        h('div.card.card-pad.col.gap-16',
+          line(switchEl(s.notify.jobs, change((v) => { s.notify.jobs = v; }), tr('New jobs from the Radar')), tr('After a search that ran by itself, when you are not looking at JobMech.')),
+          line(switchEl(s.notify.reminders, change((v) => { s.notify.reminders = v; }), tr('Interviews and follow-ups')), tr('An interview is announced the day before and two hours ahead, a follow-up on its day.')),
+          h('div.row', h('span.small.grow', tr('After applying, remind me to ask for news in')), days),
+          h('div.row', h('span.small.muted.grow', tr('Nothing appears? Check that Windows allows notifications and that Do not disturb is off.')),
+            h('button.btn.btn-sm', { onclick: () => hostApp.notify(tr('This is what a notification looks like'), tr('A click on it opens JobMech.')).catch(fail) }, tr('Try it out'))))));
+  };
+  paint().catch(fail);
+  return el;
+}
+
 // ---------------------------------------------------------------------------------- view
 
 export async function mount$(root, params, shell) {
@@ -327,7 +356,7 @@ export async function mount$(root, params, shell) {
   const nav = h('div.subnav');
   const body = h('div.split-body');
   const s = state.settings;
-  const tabs = [['ai', 'sparkles', tr('AI engine')], ['local', 'cpu', tr('Local AI')], ['docs', 'fileText', tr('Documents')], ['look', 'palette', tr('Appearance')], ['data', 'folder', tr('Data and about')]];
+  const tabs = [['ai', 'sparkles', tr('AI engine')], ['local', 'cpu', tr('Local AI')], ['docs', 'fileText', tr('Documents')], ['look', 'palette', tr('Appearance')], ['alerts', 'clock', tr('Background and reminders')], ['data', 'folder', tr('Data and about')]];
 
   function go(id) {
     ui.tab = id;
@@ -356,6 +385,8 @@ export async function mount$(root, params, shell) {
       mount(body, h('div.section', h('div.h2', tr('Appearance')), h('div.desc', tr('The look of the app itself. Your documents are not affected.')),
         h('div.card.card-pad.col.gap-16', field(tr('Language of the app'), languageChoice(), tr('The language of these screens. A CV or a letter follows the job posting, whatever you choose here.')), field(tr('Theme'), segmented([{ value: 'system', label: tr('Match Windows'), icon: 'monitor' }, { value: 'light', label: tr('Light'), icon: 'sun' }, { value: 'dark', label: tr('Dark'), icon: 'moon' }], s.theme || 'system',
           async (v) => { s.theme = v; await saveSettings(); applyTheme(); })))));
+    } else if (id === 'alerts') {
+      mount(body, alertsPanel());
     } else {
       const dir = state.info.dataDir;
       const open = (p) => fs.open(p).catch((e) => toast(e.message, { type: 'bad' }));
@@ -369,6 +400,8 @@ export async function mount$(root, params, shell) {
               h('button.btn.btn-sm.btn-primary', { onclick: (e) => guard(e.currentTarget, backupNow) }, ic('download', 14), tr('Back up now'))),
             h('div.row', h('div.grow', h('div.h3', tr('Restore')), h('div.small.muted', tr('From a backup file, or from the data folder of another JobMech copy.'))),
               h('button.btn.btn-sm', { onclick: (e) => guard(e.currentTarget, () => bringOver({ replacing: true })) }, ic('upload', 14), tr('Restore'))),
+            h('hr.divider'),
+            dailyPanel(),
             h('hr.divider'),
             h('div.row', h('span.small.grow', tr('Trouble? The log file helps to find out why.')), h('button.btn.btn-sm.btn-ghost', { onclick: () => open(dir + '\\logs\\jobmech.log') }, tr('Open log'))))),
         h('div.section', h('div.h2', tr('About')),

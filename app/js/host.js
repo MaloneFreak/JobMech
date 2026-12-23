@@ -113,6 +113,14 @@ export const dialog = {
 export const data = {
   exportBackup(path) { return call('data.export', { path }); },
   importFrom(path) { return call('data.import', { path }); },
+  /** Today's backup in backups\\, unless there is one or nothing changed: { made, path, files }. */
+  autoBackup() { return call('data.autoBackup'); },
+  /** The backups that can be restored from a list, newest first: [{ name, path, daily, size, modified }]. */
+  backups() { return call('data.backups'); },
+  /** The folder for a second copy of every daily backup. action: '' reads it, 'choose' asks for one, 'clear' forgets it. */
+  backupFolder(action = '', opts = {}) { return call('data.backupFolder', { action, ...opts }); },
+  /** Puts the newest daily backup into that folder: { folder, copied, problem }. */
+  copyBackup() { return call('data.copyBackup'); },
 };
 
 export const fs = {
@@ -125,8 +133,17 @@ export const fs = {
 export const app = {
   info: () => call('app.info'),
   quit: () => call('app.quit'),
-  /** The answer to the event 'app.closing': everything is saved and the window may close, or it has to stay open. */
-  closeAnswer: (stay) => call('app.closeAnswer', { stay: !!stay }),
+  /**
+   * The answer to the event 'app.closing': everything is saved and the window may close, or it has to stay open. With
+   * `hide` it only goes away and JobMech keeps running next to the clock.
+   */
+  closeAnswer: (stay, hide = false) => call('app.closeAnswer', { stay: !!stay, hide: !!hide }),
+  /** Whether JobMech may keep running without its window, with an icon next to the clock. */
+  background: (on) => call('app.background', { on: !!on, open: tr('Open JobMech'), quit: tr('Quit') }),
+  /** A Windows notification. A click opens the window and sends the event 'app.notified' with `route`. */
+  notify: (title, text, route = '') => call('app.notify', { title, text, route }),
+  /** Starting with Windows: reads it, or changes it when `on` is given. Returns { on, current }. */
+  autostart: (on) => call('app.autostart', on == null ? {} : { on: !!on }),
   openExternal: (url) => call('shell.open', { url }),
   theme: (dark, bg, fg) => call('window.theme', { dark, bg, fg }),
   hardware: () => call('sys.hardware'),

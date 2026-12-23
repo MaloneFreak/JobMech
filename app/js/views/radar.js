@@ -75,7 +75,7 @@ export async function mount$(root, params, shell) {
   }
 
   // ------------------------------------------------------------------ one advert
-  const mark = { good: ['check', 'met'], warn: ['alert', 'partial'], bad: ['x', 'missing'] };
+  const mark = { good: ['check', 'met'], warn: ['alert', 'partial'], bad: ['x', 'missing'], info: ['info', 'open'] };
   const linkBtn = (source, url) => h('button.linklike', { onclick: () => hostApp.openExternal(url) }, nameOf(source));
 
   function card(j) {

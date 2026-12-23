@@ -5,8 +5,10 @@
 //   memory.md          career story, verified facts and known gaps (human readable, the AI reads it too)
 //   writing-sample.md  a text the user wrote, so that the documents can follow their way of writing
 //   applications/*.json one file per application + index.json
+//   trash/*.json       deleted applications, kept for 30 days
+//   unfinished/*.json  what the AI had already written when a run broke off
 import { store as disk, secrets, app as hostApp } from './host.js';
-import { uid, isoDate, clone } from './util.js';
+import { uid, isoDate, addDays } from './util.js';
 import { normalizeLang } from './doclang.js';
 import { PROVIDERS } from './ai/providers.js';
 import { styleStats } from './style.js';
@@ -40,6 +42,10 @@ export function defaultSettings() {
     memory: { autoSave: true },
     export: { lastDir: '' },
     updates: { check: true, lastCheck: '', latest: '', url: '' },
+    backup: { daily: true },
+    background: { on: false, told: false },                 // told: the user knows that closing the window does not end JobMech
+    notify: { jobs: true, reminders: true },
+    followUp: { days: 7 },                                    // after applying, remind to ask for news. 0: never
   };
 }
 
@@ -330,12 +336,46 @@ export const STATUSES = [
 ];
 export const statusOf = (id) => STATUSES.find((s) => s.id === id) || STATUSES[0];
 
+// How far an application can have got. 'rejected' is an answer as well, but no step on the way.
+const STEPS = ['draft', 'ready', 'applied', 'interview', 'offer'];
+
+/**
+ * Changes the status and keeps the trail of what was reached: the response rate counts an interview also after the
+ * rejection that followed it. Going back takes later steps out again, so that a wrong click leaves nothing behind.
+ */
+export function moveTo(app, status, day = isoDate()) {
+  const before = trailOf(app);
+  const trail = before.filter((t) => t.status !== status && t.status !== 'rejected' && (status === 'rejected' || STEPS.indexOf(t.status) < STEPS.indexOf(status)));
+  if (status !== 'draft' && status !== 'ready') trail.push(before.find((t) => t.status === status) || { status, at: day });
+  app.status = status;
+  app.trail = trail;
+  if (status === 'applied') {
+    if (!app.appliedAt) app.appliedAt = day;
+    const { days } = state.settings.followUp;
+    if (!app.followUpAt && days > 0) app.followUpAt = addDays(day, days);
+  } else if (status !== 'interview') app.followUpAt = '';         // nothing left to ask for
+}
+
+/** The steps an application has reached. Those from before there was a trail have at least their present status. */
+function trailOf(a) {
+  const trail = Array.isArray(a.trail) ? a.trail.filter((t) => t && t.status) : [];
+  if (a.status && a.status !== 'draft' && a.status !== 'ready' && !trail.some((t) => t.status === a.status)) {
+    trail.push({ status: a.status, at: a.status === 'applied' ? a.appliedAt || '' : '' });
+  }
+  return trail;
+}
+
+const SUMMARY = 2;            // raised when a summary gets new fields: an older index is then written again
+
 export function summarize(a) {
   return {
-    id: a.id, title: a.title || tr('Untitled application'), company: a.company || '', location: a.location || '',
+    v: SUMMARY, id: a.id, title: a.title || tr('Untitled application'), company: a.company || '', location: a.location || '',
     country: a.country || 'XX', language: a.language || 'en', languageName: a.languageName || '',
     status: a.status || 'draft', createdAt: a.createdAt, updatedAt: a.updatedAt || a.createdAt,
     appliedAt: a.appliedAt || '', legacy: !!a.legacy, hasDocs: !!(a.cv && a.letter),
+    followUpAt: a.followUpAt || '', interviewAt: a.interviewAt || '', jobType: a.jobType || '', url: a.url || '',
+    contract: (a.job && a.job.analysis && a.job.analysis.job && a.job.analysis.job.contract) || '',
+    trail: trailOf(a), thanked: !!(a.messages && a.messages.thanks),
   };
 }
 
@@ -353,7 +393,7 @@ async function loadIndex() {
   // The index is written after the application it describes, so a newer application means that it missed something.
   const current = saved && files.every((f) => String(f.modified) <= String(saved.modified));
   state.unreadable = [];
-  if (current && Array.isArray(idx) && idx.length === ids.size && idx.every((s) => ids.has(s.id))) {
+  if (current && Array.isArray(idx) && idx.length === ids.size && idx.every((s) => ids.has(s.id) && s.v === SUMMARY)) {
     state.apps = idx;
   } else {
     const list = [];
@@ -379,19 +419,64 @@ export async function saveApp(app, { touch = true } = {}) {
   emit('apps');
 }
 
-export async function removeApp(id) {
+// ---- the trash: a deleted application can be brought back for 30 days
+
+export const TRASH_DAYS = 30;
+const trashFile = (id) => `trash/${id}.json`;
+
+/** Moves an application to the trash. `extra` is kept with it. */
+export async function removeApp(id, extra = {}) {
+  const app = await getApp(id);
+  if (app && app.id === id) await disk.writeJson(trashFile(id), { deletedAt: new Date().toISOString(), extra, app });
   await disk.remove(`applications/${id}.json`);
+  await dropUnfinished(id);
   state.apps = state.apps.filter((x) => x.id !== id);
   await writeIndex();
   emit('apps');
 }
+
+/** What is in the trash, the latest first: [{ id, title, company, deletedAt }]. Things older than 30 days leave it here. */
+export async function listTrash() {
+  const out = [];
+  for (const { name } of await disk.list('trash')) {
+    if (!/^app_.+\.json$/.test(name)) continue;
+    const t = await disk.readJson('trash/' + name, null);
+    if (!t || !t.app || !t.app.id) continue;
+    const age = (Date.now() - Date.parse(t.deletedAt)) / 86400000;
+    if (age > TRASH_DAYS) { await disk.remove('trash/' + name); continue; }
+    out.push({ id: t.app.id, title: t.app.title || tr('Untitled application'), company: t.app.company || '', deletedAt: t.deletedAt, daysLeft: Math.max(1, Math.ceil(TRASH_DAYS - age)) });
+  }
+  return out.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+}
+
+/** Brings an application back as it was. Returns what was kept with it, or null when it is not in the trash. */
+export async function restoreApp(id) {
+  const t = await disk.readJson(trashFile(id), null);
+  if (!t || !t.app) return null;
+  await saveApp(t.app, { touch: false });
+  await disk.remove(trashFile(id));
+  return t.extra || {};
+}
+
+/** Deletes from the trash for good: one application, or everything. */
+export async function emptyTrash(id = '') {
+  if (id) { await disk.remove(trashFile(id)); return; }
+  for (const { name } of await disk.list('trash')) if (/^app_.+\.json$/.test(name)) await disk.remove('trash/' + name);
+}
+
+// ---- parts of the documents that were finished when a run broke off (ai/pipeline.js)
+
+const unfinishedFile = (id) => `unfinished/${id}.json`;
+export const loadUnfinished = (id) => disk.readJson(unfinishedFile(id), null);
+export const saveUnfinished = (id, parts) => disk.writeJson(unfinishedFile(id), parts);
+export const dropUnfinished = (id) => disk.remove(unfinishedFile(id)).catch(() => {});
 
 export function newApp() {
   const now = new Date().toISOString();
   return {
     id: uid('app'), v: 2, createdAt: now, updatedAt: now,
     title: '', company: '', location: '', country: 'XX', language: 'en', languageName: '',
-    status: 'draft', appliedAt: '', notes: '', url: '',
+    status: 'draft', appliedAt: '', followUpAt: '', interviewAt: '', trail: [], jobType: '', notes: '', url: '',
     job: { text: '', analysis: null },
     answers: [], extraNotes: '',
     design: { palette: state.settings.docs.palette, font: state.settings.docs.font, density: state.settings.docs.density, photo: false, signature: true },
