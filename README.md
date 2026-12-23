@@ -19,7 +19,8 @@ The app itself speaks English and Brazilian Portuguese.
 
 - **Finds jobs that fit (Germany and Brazil).** Add your CV, say what you want and what you do not want, and the
   Radar reads job boards and career pages, scores every ad and explains the score with the ad's own
-  words. One click turns an ad into an application. See [The Radar](#the-radar).
+  words. Your AI engine then reads the best ones in full and puts them in order. One click turns an ad into an
+  application. See [The Radar](#the-radar).
 - **Reads the posting first.** Requirements are matched against your material (met, partly, open) and
   you get a few specific questions. "I don't have this" is a valid answer: it is remembered as a gap,
   never claimed, and never asked again.
@@ -72,7 +73,7 @@ AI engine you fill in the same form by hand. It works for any profession.
 
 A button in the set-up and under *Edit search* fills in the search for you. With one AI request JobMech reads your CV, the confirmed facts and
 known gaps in the memory, your personal details, and the titles of the jobs you applied for or saved. It either adds
-what is missing or proposes jobs, levels, skills and experience anew. You see what came in, what went out and why,
+what is missing or proposes jobs, levels, skills, experience and, for Brazil, your course anew. You see what came in, what went out and why,
 can take it back, and nothing changes until you save. Skills are written the way ads in that country write them, so a
 CV in Portuguese also finds German ads. Your languages and your town come from your personal details, not from a guess.
 
@@ -80,15 +81,25 @@ You choose the country, and each one has a search of its own; you can use both s
 country you look around one or more towns, for remote jobs, or anywhere, if you would move for the right
 job. Jobs near the towns you name then still rank higher.
 
-Each ad gets a score from 0 to 100 for job title, skills, place, kind of job and age, minus what speaks
-against it: a language you do not speak well enough, more years of experience, more hours, in Germany no
-help with a visa, in Brazil more education than you have. The
-score is calculated on your computer by fixed rules, so a search costs no AI requests. Every reason
-quotes the sentence it comes from, and the report says how many ads were left out and why.
+Every ad is looked at twice. First, fixed rules on your computer give it a score from 0 to 100 for job title, skills,
+place, kind of job and age, minus what speaks against it: a language you do not speak well enough, more years of
+experience, more hours, less pay than you ask for, a kind of work you do not want behind a harmless title, or
+something you said you do not have, such as a driving licence. In Germany that is also an employer who does not help
+with a visa, in Brazil one who wants more education or another course than yours. The rules read the whole text: a job
+that the board calls remote and the ad calls hybrid in another city is not remote.
+
+Then your AI engine reads the best of these ads, and it knows your wishes, your CV and your memory. It says what the
+work really is, how close that is to what you want and what speaks against it, and this decides the order. Every reason
+it gives has to quote the ad; one that does not is thrown away, and sums are compared by JobMech, not by the AI. One
+request covers five ads. A search reads up to 24 ads and a day up to 72; it is half as many with OpenRouter's free
+models, with a small token limit or with a model on your own computer. An ad is read once and again only when you
+change your search. Without an AI engine, or with the switch under *Edit search* turned off, the rules decide alone.
+
+Every reason quotes the sentence it comes from, and the report says how many ads were left out and why.
 
 You say which career levels you want: entry level, experienced, senior, or lead. An ad whose title names
 another one ("SR", "Pleno", "II", "Teamleiter") is left out. If only its text does, or if it insists on
-something you do not have, such as a finished degree, it moves to the weaker matches, which stay folded away
+something you do not have, such as a finished degree, or pays less than you ask for, it moves to the weaker matches, which stay folded away
 until you ask for them. A search from an older version gets its levels from what you wrote and from your years
 of experience; you can change them under *Edit search*.
 
@@ -112,7 +123,7 @@ In Brazil the Radar tells CLT, PJ, internships, trainee programmes and apprentic
 talent pools, and shows jobs reserved for people with disabilities (PcD) only if you ask for them.
 
 A further country needs an entry in `app\js\radar\countries.js`, a table of its towns, the words its ads
-use (`match.js`) and at least one job board (`sources.js`).
+use (`match.js`, `conditions.js`, `studies.js`, `pay.js`) and at least one job board (`sources.js`).
 
 ## Download and run
 
@@ -140,6 +151,7 @@ of the kind JobMech needs and tells you whether the model keeps to the format, h
 says so, how many free requests are left today.
 
 One application takes about five requests: reading the posting, the CV, the letter, the editing and the fact check.
+A search of the Radar takes up to five as well, when it has found that many new ads.
 You can name up to three **backup models** of the same provider. They step in when the chosen model is overloaded or
 its daily limit is used up, and the *Review* tab shows which model wrote what.
 
@@ -165,8 +177,9 @@ its daily limit is used up, and the *Review* tab shows which model wrote what.
 - The app's own pages are served from the local `app` folder. Network traffic is limited to the
   requests to the AI engine you chose, the job sources you use in the Radar and, once a day, a question to GitHub for the number of the latest
   release (it can be switched off in Settings; nothing about you is sent, and nothing is downloaded or
-  installed by itself). Job sources are asked for job titles, places, distances and kinds of job. Your
-  name, your CV and your skills are never sent to them.
+  installed by itself). Job sources are asked for job titles, places, distances, kinds of job and, for internships in
+  Brazil, your course. Your name, your CV and your skills are never sent to them. The AI engine gets the best ads
+  together with your wishes and your background, just as it does when it writes an application.
 - The Radar keeps your searches in `radar.json` and the ads it found in `radar-jobs.json` (Germany) and
   `radar-jobs-br.json` (Brazil). *Radar, More, Delete* removes them, and with the last search also the
   keys of the job sources.
@@ -207,7 +220,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1
 ```
 
 The runner builds the program into a temporary folder, starts it on an empty throw-away data folder and
-drives the real window through the debugging port. More than 800 checks, most of them in twenty suites:
+drives the real window through the debugging port. More than 800 checks, most of them in twenty-one suites:
 
 | Suite | What it covers |
 | --- | --- |
@@ -231,6 +244,7 @@ drives the real window through the debugging port. More than 800 checks, most of
 | `18-follow-up` | Daily backup, reminders, trash, going on after a failure, messages to the employer, response rate, CSV |
 | `19-radar-precision` | What the Radar must not show or say: other career levels, look-alike jobs, needless warnings |
 | `20-fact-check` | True documents in four languages pass, planted inventions are found, corrections and how to undo them |
+| `21-radar-value` | Whether the first ads are worth reading: place, course, pay and work as the text has them, what the AI may decide and what it may not |
 
 At the end the runner causes trouble on purpose: it closes the window in the middle of typing, damages the key
 file, blocks a restore halfway and kills the browser process behind the window. It also closes the window while
@@ -266,7 +280,7 @@ day. If the run fails, nothing is published.
 src\            native host (C#, WinForms + WebView2): window, storage, secrets, HTTP, PDF printing
 app\            the interface (plain ES modules, no build step, no dependencies to install)
   js\ai\        providers, the chat client, prompts and the writing pipeline
-  js\radar\     job search: countries, sources, places, scoring, the search itself
+  js\radar\     job search: countries, sources, places, scoring, the second look by the AI, the search itself
   js\docs\      page layout and rendering, Word export
   js\i18n\      the screens in other languages than English
   js\views\     screens: radar, composer, studio, applications, memory, settings, first-run guide

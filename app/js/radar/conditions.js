@@ -136,6 +136,10 @@ export function workInText(text, word, title = '') {
   return hits.length >= 2 ? { quote: found(hits[0], re.exec(fold(hits[0]))), sure: hits.length >= 3 } : null;
 }
 
+// "Controlar as vendas dos lojistas": here somebody else sells, and this person looks after the figures.
+const COUNTS = /(?:control|confer|analis|acompanh|apur|registr|lan[cç]|monitor|audit|concili|report|verific|valid|consolid|indicador|relat[oó]rio|planilha)\p{L}*[^.\n]{0,40}(?<!\p{L})(?:vendas?|faturamento)(?!\p{L})|(?:track|review|analy[sz]|reconcil|audit|check|monitor|report)\p{L}*[^.\n]{0,40}(?<!\p{L})sales(?!\p{L})|(?:verkaufs|vertriebs|umsatz|absatz)(?:zahlen|daten|statistik|berichte|analyse)/iu;
+export const countsSales = (quote) => COUNTS.test(quote) && !AVOID[0].signs.some(([weight, re]) => weight > 1 && re.test(quote));
+
 // ---------------------------------------------------------------------------------- what the user does not have
 
 const LICENCE = /(?<!\p{L})(?:cnh|carteira (?:nacional )?de (?:motorista|habilita[cç][aã]o)|habilita[cç][aã]o (?:(?:na )?categoria |cat\.? |tipo )["“']?[a-e]{1,2}["”']?(?!\p{L})|habilita[cç][aã]o ["“']?(?:b|ab|c|d|ad|a\/b)["”']?(?!\p{L})|carteira ["“']?(?:tipo )?(?:b|ab|a\/b)["”']?(?!\p{L})|(?:pkw-?)?f[uü]hrerschein\w*|fahrerlaubnis|driv(?:er'?s?|er’s|ing) licen[cs]e)/iu;

@@ -11,9 +11,9 @@ const MONEY = new RegExp(`(?:r\\$|€|(?<!\\p{L})eur(?:os?)?(?!\\p{L}))\\s*:?\\s
 const UP_TO = new RegExp(`^\\s*(?:a|à|á|at[eé]|e|-|–|bis|to|and|und)\\s*(?:r\\$|€|eur)?\\s*(${NUM})(${MIL})?(?!\\s*(?:%|h|x|anos?|dias?|meses|jahre))`, 'iu');
 const MILLIONS = /^\s*(?:milh|bilh|mi(?!\p{L})|bi(?!\p{L})|mio|mrd|million|billion)/iu;
 
-// What a sum stands for is said right before it, seldom right after: "R$ 400,00 de auxílio transporte".
+// What a sum stands for is said right before it, seldom right after: "R$ 400,00 de auxílio transporte", "50 € Zuschuss".
 const LABEL = new RegExp([
-  '(?<other>bolsas? (?:de estudos?|integra|parcia|fam[ií]lia)|sal[aá]rio[- ]fam[ií]lia|(?<!bolsa[- ]?)aux[ií]lio[- ](?!refei|aliment|(?:de|no|na)(?!\\p{L}))\\p{L}+|vale[- ]?(?!refei|aliment|(?:de|no|na)(?!\\p{L}))\\p{L}+|transporte|combust[ií]vel|mobilidade|creche|cesta b[aá]sica|presente|insalubridade|periculosidade|plano de|conv[eê]nio|seguro|comiss[aã]o|comiss[oõ]es|pr[eê]mio|premia[cç][aã]o|b[oô]nus|\\bplr?\\b|faturamento|receita|investimento|home[- ]?office|ajuda de custo|provision|umsatz|revenue)',
+  '(?<other>bolsas? (?:de estudos?|integra|parcia|fam[ií]lia)|sal[aá]rio[- ]fam[ií]lia|(?<!bolsa[- ]?)aux[ií]lio[- ](?!refei|aliment|(?:de|no|na)(?!\\p{L}))\\p{L}+|vale[- ]?(?!refei|aliment|(?:de|no|na)(?!\\p{L}))\\p{L}+|transporte|combust[ií]vel|mobilidade|creche|cesta b[aá]sica|presente|insalubridade|periculosidade|plano de|conv[eê]nio|seguro|comiss[aã]o|comiss[oõ]es|pr[eê]mio|premia[cç][aã]o|b[oô]nus|\\bplr?\\b|faturamento|receita|investimento|home[- ]?office|ajuda de custo|provision|umsatz|revenue|zuschuss|gutschein|sachbezug|pr[aä]mie|zulage|budget|fahrtkosten|(?:urlaubs|weihnachts|kinder)geld)',
   '(?<pay>bolsa|sal[aá]ri|remunera|totalizando|gehalt|verg[uü]tung|lohn|verdien|entgelt|stipend|salary|wage|(?<!\\p{L})pay(?!\\p{L})|compensation)',
   '(?<meal>(?<!\\p{L})(?:vr|va)(?!\\p{L})|refei[cç]|alimenta[cç]|(?<!\\p{L})ticket(?!\\p{L})|meal)',
 ].join('|'), 'giu');
@@ -25,8 +25,11 @@ const amount = (s, mil) => {
   const m = /^(.*?)(?:[.,](\d{1,2}))?$/.exec(s);            // one or two digits after the last mark are cents, three are thousands
   return (Number(m[1].replace(/\D/g, '')) + (m[2] ? Number(m[2].padEnd(2, '0')) / 100 : 0)) * (mil ? 1000 : 1);
 };
-const HOURLY = /^\s*(?:\/|por|an?|per|pro|p\/)?\s*(?:h(?!\p{L})|hora|hour|stunde|std)/iu;
+const GROSS = '^\\s*(?:(?:brutt?[oa]s?|gross|netto|l[ií]quidos?)[ ,]*)?';
+const HOURLY = new RegExp(GROSS + '(?:\\/|por|an?|per|pro|p\\/|die|in der|je)?\\s*(?:h(?!\\p{L})|hora|hour|stunde|std)', 'iu');
+const MONTHLY = new RegExp(GROSS + '(?:\\/|por|ao|an?|per|pro|p\\/|im)?\\s*(?:m[eê]s|mensa|month|monat)', 'iu');
 const YEARLY = /^[^.;\n]{0,24}?(?:\/|por|ao|per|pro|im|a)\s*(?:ano|year|jahr)|^\s*(?:brutto |gross )?(?:anua|annual|p\. ?a\b|j[aä]hrlich)/iu;
+const EXTRA = /benef[ií]ci|cart[aã]o|benefit|karte/i;
 const DAYS = 22;                       // working days in a month: a meal allowance is mostly named by the day
 
 /**
@@ -41,7 +44,7 @@ function sumsIn(s, carry = '') {
     const after = s.slice(m.index + m[0].length);
     if (MILLIONS.test(after)) continue;
     const before = s.slice(from, m.index);
-    const told = /^\s*(?:brut[oa]s? |mensais |por m[eê]s )?(?:de|em|for|as|an)\s[^\d.;,]{2,28}/iu.exec(after);
+    const told = /^\s*(?:brut[oa]s? |mensais |por m[eê]s )?(?:de|em|for|as|an)\s[^\d.;,]{2,28}|^ \p{L}{0,16}(?:zuschuss|gutschein|sachbezug|pr[aä]mie|b[oô]nus|zulage|geld)/iu.exec(after);
     const label = kindOf(before.slice(-90));
     const behind = label || !told ? null : labelsIn(told[0])[0];
     kind = label || (behind && behind.kind) || kind;
@@ -55,7 +58,9 @@ function sumsIn(s, carry = '') {
     else if (HOURLY.test(after) || top < 100) per = 'hour';
     else if (YEARLY.test(after) || /jahresgehalt|sal[aá]rio anual|annual/i.test(before.slice(-40)) || (top >= 12000 && /€|eur/i.test(m[0]))) { sum /= 12; top /= 12; }
     const end = m.index + m[0].length;
-    list.push({ kind, per, sum, top, named, at: m.index, end, before, after });
+    // "16 € pro Stunde" and "R$ 2.500 por mês" need no other word to be the pay, unless they are on a benefits card
+    const wage = HOURLY.test(after) || (top >= 500 && (MONTHLY.test(after) || YEARLY.test(after)));
+    list.push({ kind: kind || (EXTRA.test(before.slice(-60)) ? 'other' : wage ? 'pay' : ''), per, sum, top, named, at: m.index, end, before, after });
     from = end + (behind ? behind.end : 0);                     // a label behind this sum is not the next one's
   }
   return list;
@@ -101,13 +106,17 @@ export function payWanted(wishes) {
 const LATER = /^(?:ap[oó]s|depois|a partir d|inicial|nach|after|ab dem)/i;
 const OPEN_END = /a partir d[eo]|(?<!\p{L})from|starting at|(?<!\p{L})ab(?!\p{L})|mindestens|at least/iu;
 
-/** The best an advert names: { month, hour, meal }, each { sum, top, quote, open } or null, and voucher: a meal allowance without a sum. */
+/**
+ * The best an advert names: { month, hour, meal }, each { sum, top, quote, open } or null; voucher: a meal allowance
+ * without a sum; unclear: the words around a sum of which nobody can say what it is.
+ */
 export function payOffered(job) {
-  const paid = { month: null, hour: null, meal: null, voucher: false };
+  const paid = { month: null, hour: null, meal: null, voucher: false, unclear: '' };
   const meals = new Map();
   const vouchers = new Set();
   const keep = (x, quote) => {
     if (x.kind === 'meal') { meals.set(Math.round(x.top), quote); vouchers.add(x.named); return; }
+    if (!x.kind) paid.unclear = paid.unclear || quote;
     if (x.kind !== 'pay') return;
     const own = paid[x.per];
     if (!own || x.top > own.top) paid[x.per] = { sum: x.sum, top: x.top, quote, open: OPEN_END.test(x.before.slice(-24)) };
@@ -156,7 +165,7 @@ export function payFit(job, wishes, kinds = []) {
   for (const any of mine) {
     const met = any.map(meets);
     const best = any[met.indexOf(true)];
-    const from = best ? (best.kind === 'meal' ? paid.meal : paid[best.per]) : any.some((x) => x.kind === 'pay') ? named : paid.meal;
+    const from = best ? (best.kind === 'meal' ? paid.meal : paid[best.per]) : any.some((x) => x.kind === 'pay') ? named || (paid.unclear ? { quote: paid.unclear } : null) : paid.meal;
     quote = quote || (from ? from.quote : '');
     if (best) continue;
     if (met.every((x) => x === false)) return { fit: 'no', quote: from ? from.quote : '', soft: any.every((x) => x.soft) };

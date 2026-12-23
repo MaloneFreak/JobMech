@@ -518,10 +518,11 @@ export const OUT_TEXT = {
 };
 
 /**
- * { score, band, out, kinds, mode, reasons: [{ kind: good|warn|bad|info, about, text, quote }] }
+ * { score, band, out, kinds, mode, named, reasons: [{ kind: good|warn|bad|info, about, text, quote }] }
  * bad: the advert asks for something the user does not have, so it goes to the weaker matches. warn: speaks against it.
  * info: something the advert leaves open. It is no fault of the job and costs nothing beyond the points it cannot earn.
  * about: what a reason is about, such as "title" or "place". `out` names the reason when the job is left out altogether.
+ * named: the title is one of those the user named.
  */
 export function judge(job, profile, now = Date.now()) {
   const reasons = [];
@@ -644,7 +645,7 @@ export function judge(job, profile, now = Date.now()) {
   if (pay && pay.fit === 'yes') { score += 5; good('pay', tr('Pays what you ask for'), pay.quote); }
   else if (pay && pay.fit === 'no' && pay.soft) { score -= 8; warn('pay', tr('Pays less than you would like'), pay.quote); }
   else if (pay && pay.fit === 'no') { score -= 25; cap = BELOW; bad('pay', tr('Pays less than you ask for'), pay.quote); }
-  else if (pay && pay.fit === 'open' && !job.excerpt) info('pay', pay.quote ? tr('Check the pay: the ad does not name all of it') : tr('Does not say what it pays'), pay.quote);
+  else if (pay && pay.fit === 'open' && !job.excerpt) info('pay', pay.quote ? tr('Check what it pays') : tr('Does not say what it pays'), pay.quote);
   const lack = text ? lacking(musts, profile.lacks) : null;
   if (lack) { score -= 25; cap = BELOW; bad('lacks', tr`Asks for something you do not have: ${lack.item}`, lack.quote); }
   else if (text && ![...profile.lacks, ...profile.skills].some(isLicence)) {
@@ -738,6 +739,6 @@ export function judge(job, profile, now = Date.now()) {
   if (!text && !job.detail) info('read', tr('Judged by the title alone: read the ad'));
   else if (job.excerpt) info('read', tr('Judged from a short excerpt: read the full ad'));
   score = Math.max(0, Math.min(cap, Math.round(score)));
-  return { score, band: bandOf(score), out: '', kinds: kind.kinds, mode: work.mode, near: place.note || '', reasons };
+  return { score, band: bandOf(score), out: '', kinds: kind.kinds, mode: work.mode, near: place.note || '', named: titlePts >= 38, reasons };
 }
 

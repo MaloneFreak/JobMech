@@ -991,7 +991,7 @@ export default {
   'Pays less than you ask for': 'Paga menos do que você pede',
   'Pays less than you would like': 'Paga menos do que você gostaria',
   'Does not say what it pays': 'Não diz quanto paga',
-  'Check the pay: the ad does not name all of it': 'Confira o valor: o anúncio não informa tudo',
+  'Check what it pays': 'Confira quanto paga',
   'Asks for another course than {0}': 'Pede outro curso, e não {0}',
   'You want to avoid “{0}”, and the work is about that': 'Você quer evitar “{0}”, e o trabalho é justamente esse',
   'The ad mentions “{0}”, which you want to avoid': 'O anúncio fala de “{0}”, que você quer evitar',

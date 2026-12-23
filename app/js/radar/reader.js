@@ -6,6 +6,7 @@ import { readiness, activeConfig, learnedLimitFor, learnModel, FIX_IN_SETTINGS }
 import { budgetFor, hashText } from '../ai/context.js';
 import { matchAds } from '../ai/pipeline.js';
 import { state } from '../store.js';
+import { countsSales } from './conditions.js';
 import { countryOf, EDUCATION } from './countries.js';
 import { gradeLabel } from './grades.js';
 import { judge, bandOf, STRONG, MAYBE } from './match.js';
@@ -83,10 +84,13 @@ export function quoteIn(quote, text, words = wordsIn(text)) {
   return piece.length <= 160 ? piece : piece.slice(0, piece.lastIndexOf(' ', 159)) + ' …';
 }
 
-// Two things that models get wrong now and then, small ones often. They hold it against an advert that it does not say
-// something, and they hold working hours by day against somebody whose classes are at night.
-const SILENT = /(?<!\p{L})omit|(?<!\p{L})(?:n[aã]o|sem|nem) (?:\p{L}+ ){0,3}(?:men[cç]|inform|divulg|especific|cita|indica|detalh|consta|deixa claro|descri)|(?:does|did|do|is|are)(?: not|n[’']t) (?:\p{L}+ )?(?:say|mention|state|name|specif|disclos|give|clear)|(?<!\p{L})(?:unclear|unspecified|no (?:mention|information|indication))/iu;
+// Things that models get wrong now and then, small ones often. They hold it against an advert that it does not say
+// something, they hold working hours by day against somebody whose classes are at night, they take whoever looks after
+// sales figures for a salesperson, and they miss that the search takes permanent jobs as well as internships.
+const SILENT = /(?<!\p{L})omit|(?<!\p{L})(?:n[aã]o|sem|nem) (?:\p{L}+ ){0,3}(?:men[cç]|inform|divulg|especific|cita|indica|detalh|consta|deixa claro|descri|diz(?!\p{L})|traz|apresent|revel|fornec|esclarec|poss[ií]vel (?:confirm|saber|verific|avali))|(?:does|did|do|is|are)(?: not|n[’']t) (?:\p{L}+ )?(?:say|mention|state|name|specif|disclos|give|clear)|(?<!\p{L})(?:unclear|unspecified|no (?:mention|information|indication))/iu;
 const EVENINGS = /(?:estud|faculdade|gradua|curs|aula|universidade|studi|study|class|school|college)[^.\n]{0,60}(?:[àa] noite|noturn|at night|evening|abend)|(?:[àa] noite|noturn\p{L}*|at night|evenings?|abends)[^.\n]{0,40}(?:estud|faculdade|aula|class|studi|study)|durante o dia|(?:during the|by) day|tags[uü]ber|hor[aá]rio comercial/iu;
+const SALES = /(?<!\p{L})(?:vend|comercia|sales|sell|vertrieb|verk[aä]uf)/iu;
+const KINDS = /^(?=.*(?:efetiv|(?<!\p{L})clt(?!\p{L})|permanent|full[- ]time))(?=.*(?:est[aá]gi|(?<!\p{L})intern(?:ship)?(?!\p{L})))/iu;
 const HOURS = /hor[aá]rio|turno|per[ií]odo|expediente|jornada|aulas?(?!\p{L})|estud|faculdade|hours|schedule|shift|class|stud(?:y|ies)/iu;
 const LATE = /noite|noturn|madrugada|escala|rotativ|\d\s*x\s*\d|turnos|night|evening|nacht|schicht|flex[ií]v|disponibilidade (?:total|de hor)/iu;
 
@@ -98,7 +102,7 @@ function byDay(quote) {
   return at.length === 1 || /manh[aã]|tarde|comercial|morning|afternoon|vormittag|nachmittag/iu.test(quote);
 }
 
-// Sums are compared by pay.js: a claim that an ad pays too little counts only where the numbers say so.
+// Sums are compared by pay.js: what is said about the pay counts only where it agrees with the numbers.
 const TOO_LOW = /abaixo|inferior|menor|menos|below|less|lower|under|unter|weniger/i;
 const MONEY = /bolsa|sal[aá]ri|remunera|(?<!\p{L})(?:vr|va)(?!\p{L})|vale[- ]|refei[cç]|r\$|€|(?<!\p{L})(?:pay|paid|pays|salary|stipend|allowance|wage)(?!\p{L})|gehalt|verg[uü]tung|verdien/iu;
 
@@ -121,10 +125,10 @@ export function checkReading(raw, job, { limits = 99, wishes = '' } = {}) {
     .map((x) => ({ text: say(x.text, 180), quote: quoteIn(x.quote, text, words), breaks: Number(x.breaks) || 0 })).filter((x) => x.text && x.quote);
   // A title alone shows what the work is, but no demand.
   const con = side(raw.against)
-    .filter((x) => !SILENT.test(x.text) && (apart || !fold(title).includes(fold(x.quote))) && !(evenings && HOURS.test(x.text) && byDay(x.quote)))
-    .filter((x) => !tooLow(x) || pay.fit === 'no' || (pay.fit === 'open' && /\d/.test(x.quote)))
+    .filter((x) => !SILENT.test(x.text) && !KINDS.test(x.text) && !(SALES.test(x.text) && countsSales(x.quote)) && (apart || !fold(title).includes(fold(x.quote))) && !(evenings && HOURS.test(x.text) && byDay(x.quote)))
+    .filter((x) => !(pay && pay.fit === 'yes' && MONEY.test(x.text)) && (!tooLow(x) || pay.fit === 'no' || (pay.fit === 'open' && /\d/.test(x.quote))))
     .map(({ breaks, ...x }) => ({ ...x, blocks: tooLow(x) ? pay.fit === 'no' && !pay.soft : breaks > 0 && breaks <= limits })).slice(0, 3);
-  const pro = side(raw.for).map(({ breaks, ...x }) => x).slice(0, 2);
+  const pro = side(raw.for).filter((x) => !(pay && pay.fit !== 'yes' && pay.fit !== 'other' && MONEY.test(x.text))).map(({ breaks, ...x }) => x).slice(0, 2);
   if (!con.length && !pro.length && !quoteIn(raw.task, text, words)) return null;
   if (work === 'unwanted' && !con.some((x) => x.blocks)) work = 'far';             // it cannot say which wish that goes against
   return { work, is: say(raw.is, 140), pro, con };
@@ -150,7 +154,7 @@ export function verdictOf(job, profile, key = readKey(profile)) {
   if (v.out || !key || !r || r.key !== key || !POINTS[r.work] || against(v)) return v;
   const blocked = r.con.some((x) => x.blocks);
   // The title is one the user named, and the AI calls the work something else without a word against it: neither is sure.
-  const work = r.work === 'far' && !r.con.length && v.reasons.some((x) => x.about === 'title' && x.kind === 'good') ? 'torn' : r.work;
+  const work = r.work === 'far' && !r.con.length && v.named ? 'torn' : r.work;
   const most = blocked || work === 'far' || work === 'unwanted' ? MAYBE - 1 : job.excerpt || work === 'torn' ? STRONG - 1 : 100;
   const score = Math.max(0, Math.min(most, Math.round(POINTS[work] - (blocked ? 40 : 0) - 6 * r.con.length + (v.score - 60) / 4)));
   const quotes = [...r.pro, ...r.con].map((x) => fold(x.quote));
