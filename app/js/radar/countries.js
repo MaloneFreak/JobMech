@@ -19,6 +19,8 @@ export const COUNTRIES = {
     },
     ai: {
       boards: 'German job boards',
+      words: 'in German, or in English where adverts in Germany use the English term',
+      example: 'an "Enfermeira" or "Infirmière" is a "Pflegefachkraft" there',
       also: 'the German name if a title is English, the English one if it is German, the official German occupation, common variants. One to three words each, without gender markers, level words or contract words such as Werkstudent',
       types: 'full, part, student, intern, trainee, apprentice, mini. "student" only for someone enrolled at a university',
     },
@@ -40,6 +42,8 @@ export const COUNTRIES = {
     },
     ai: {
       boards: 'Brazilian job boards',
+      words: 'in Brazilian Portuguese, or in English where adverts in Brazil use the English term',
+      example: 'a "Krankenschwester" is an "Enfermeira" there',
       also: 'the Brazilian Portuguese name if a title is in another language, the English one if Brazilian companies use it, common variants. One to three words each, without gender markers, level words (júnior, pleno, sênior) or contract words such as estágio',
       types: 'full (CLT employee), pj (contractor), intern (estágio), trainee, apprentice (jovem aprendiz), temp, part. "intern" only for someone enrolled in a course',
     },

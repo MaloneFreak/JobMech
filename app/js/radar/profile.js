@@ -4,7 +4,8 @@
 import { store as disk, secrets } from '../host.js';
 import { clamp } from '../util.js';
 import { COUNTRIES, CODES, EDUCATION, countryOf } from './countries.js';
-import { GRADES, suggestGrades } from './grades.js';
+import { GRADES, gradeLabel, suggestGrades } from './grades.js';
+import { readPlace, townLabel } from './places.js';
 import { tr } from '../i18n.js';
 
 export const FILE = 'radar.json';
@@ -147,6 +148,66 @@ export function applyProposal(profile, o) {
   const wanted = searchTerms(p).join(' ').toLowerCase();
   p.never.words = list([...p.never.words, ...a.never.words.filter((w) => !wanted.includes(w.toLowerCase()))], 30, 50);
   return p;
+}
+
+/** What the personal details say about a search: the languages, and the town if it is in the country of the search. */
+export function fromDetails(country, details) {
+  const d = details || {};
+  let places = [];
+  for (const line of [d.postalCity, d.location]) {
+    const r = readPlace(String(line || '').replace(/\b\d{5}-?\d{3}\b/g, ' '), country);
+    if (r.sure && r.towns.length) { places = [{ name: townLabel(r.towns[0], country), km: 30 }]; break; }
+  }
+  return { languages: parseLanguages(d.languages), places };
+}
+
+/**
+ * A search with a proposal in it: `o` from the AI, `own` from the personal details, which outrank it. Normally only the
+ * gaps are filled. With `redo` the jobs, levels, kinds, skills, years and education are proposed anew; where the
+ * proposal has nothing to say, the old entry stays. Place, hours and what the user never wants to see are theirs.
+ */
+export function fillIn(profile, o, { own = { languages: [], places: [] }, redo = false } = {}) {
+  const was = normalizeProfile(profile);
+  const base = normalizeProfile(redo ? { ...was, titles: [], also: [], levels: [], types: [], skills: [], years: null, education: '' } : was);
+  for (const l of own.languages) {
+    const mine = base.languages.find((x) => x.code === l.code);
+    if (!mine) base.languages.push(l);
+    else if (!mine.level) mine.level = l.level;
+  }
+  const chosen = was.places.length > 0 || was.anywhere || was.remote;       // only remote jobs is an answer too
+  const p = applyProposal(base, chosen ? { ...o, place: '', anywhere: was.anywhere } : o);
+  if (!chosen && !p.places.length && !p.anywhere) p.places = own.places;
+  if (redo) {
+    if (!p.titles.length) { p.titles = was.titles; p.also = was.also; }
+    for (const k of ['levels', 'types', 'skills', 'education']) if (!p[k].length) p[k] = was[k];
+    if (p.years == null) p.years = was.years;
+  }
+  return normalizeProfile(p);
+}
+
+/** What differs between two versions of a search, for the user to read: { added: [{ label, items }], gone: [text] }. */
+export function whatChanged(before, after) {
+  const land = countryOf(after.country);
+  const one = (v) => (v == null || v === '' ? [] : [String(v)]);
+  const FIELDS = [
+    [tr('Jobs you want'), (p) => p.titles], [tr('Other names'), (p) => p.also], [tr('Career level'), (p) => p.levels.map(gradeLabel)],
+    [tr('Kind of job'), (p) => p.types.map((t) => typeLabel(t, land.code))],
+    [tr('Place'), (p) => [...p.places.map((x) => x.name), ...(p.anywhere ? [land.all] : [])]],
+    [tr('Languages'), (p) => p.languages.map((l) => [tr(languageName(l.code)), l.level === 'native' ? tr('Native') : l.level].filter(Boolean).join(' '))],
+    [tr('Skills'), (p) => p.skills], [tr('Years of experience in these jobs'), (p) => one(p.years)], [tr('Most hours per week'), (p) => one(p.maxHours)],
+    [tr('Education'), (p) => EDUCATION.filter((e) => e.id === p.education).map((e) => e.label)],
+    [tr('Visa'), (p) => (p.needsVisa ? [tr('I need an employer who helps with a visa or work permit')] : [])],
+    [tr('Words to avoid'), (p) => p.never.words],
+  ];
+  const added = [];
+  const gone = [];
+  for (const [label, read] of FIELDS) {
+    const [a, b] = [read(before), read(after)];
+    const items = b.filter((x) => !a.includes(x));
+    if (items.length) added.push({ label, items });
+    gone.push(...a.filter((x) => !b.includes(x)));
+  }
+  return { added, gone };
 }
 
 /**

@@ -70,6 +70,12 @@ The set-up takes three steps: your CV, what you are looking for, and a check of 
 Your AI engine proposes other names for the same job, skills and languages; you correct them. Without an
 AI engine you fill in the same form by hand. It works for any profession.
 
+A button in the set-up and under *Edit search* fills in the search for you. With one AI request JobMech reads your CV, the confirmed facts and
+known gaps in the memory, your personal details, and the titles of the jobs you applied for or saved. It either adds
+what is missing or proposes jobs, levels, skills and experience anew. You see what came in, what went out and why,
+can take it back, and nothing changes until you save. Skills are written the way ads in that country write them, so a
+CV in Portuguese also finds German ads. Your languages and your town come from your personal details, not from a guess.
+
 You choose the country, and each one has a search of its own; you can use both side by side. Within a
 country you look around one or more towns, for remote jobs, or anywhere, if you would move for the right
 job. Jobs near the towns you name then still rank higher.
@@ -201,7 +207,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1
 ```
 
 The runner builds the program into a temporary folder, starts it on an empty throw-away data folder and
-drives the real window through the debugging port. More than 750 checks, most of them in twenty suites:
+drives the real window through the debugging port. More than 800 checks, most of them in twenty suites:
 
 | Suite | What it covers |
 | --- | --- |

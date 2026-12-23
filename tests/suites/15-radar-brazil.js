@@ -102,13 +102,17 @@ T.run('15-radar-brazil', async () => {
   btn('Continue').click();
   ok('the AI completes the search', await waitFor(() => /Is this right/.test(view())));
   const chips = (section) => $$(`#radar-${section} .gapchip`).map((c) => c.textContent);
-  eq('with Portuguese names for the job, and what Germany already knows about the person', [chips('job'), chips('you'), $$('[aria-label="Language"]').map((s) => s.value)], [['Enfermeira', 'Enfermeiro', 'Enfermeiro assistencial', 'Registered nurse'], ['Excel', 'Curativos'], ['de', 'pt', 'en']]);
+  eq('with Portuguese names for the job, and what Germany already knows about the person', [chips('job'), chips('you'), $$('[aria-label="Language"]').map((s) => s.value)], [['Enfermeira', 'Enfermeiro', 'Enfermeiro assistencial', 'Registered nurse'], ['Excel', 'Curativos'], ['de', 'pt', 'en', 'es']]);
   const ask = requests.filter((r) => r.task === 'search').pop();
   ok('the AI is asked about Brazil', /job search in Brazil/.test(ask.system) && /Brazilian job boards/.test(ask.user) && /"education"/.test(ask.user) && !/German/.test(ask.system + ask.user.split('TASK')[1]), ask.user.split('TASK')[1]);
   eq('the form asks what matters there', [$('[aria-label="Education"]').value, /reserved for people with disabilities/.test(view()), /visa or work permit/.test(view()), /Arbeitsagentur/.test(view()), /Gupy/.test(view())], ['superior', true, false, false, true]);
   btn('Start the Radar').click();
   ok('a place nobody knows is reported with a hint', await waitFor(() => /does not know the place "Xyzlândia".*city and its state/.test(toastText())), toastText());
   type($('[aria-label="Place"]'), 'belo horizonte');
+  const english = $('[aria-label="Level"]', $$('[aria-label="Language"]').find((s) => s.value === 'en').closest('.row'));
+  eq('her own details outrank what the AI makes of her English', english.value, 'C1');
+  english.value = 'B1';
+  english.dispatchEvent(new Event('change', { bubbles: true }));
   await asked();
   btn('Start the Radar').click();
   ok('the first search runs', await waitFor(() => $$('.job').length === 2 && radar.jobs.length === 3 && !radar.running, 20000), view().slice(0, 500));
