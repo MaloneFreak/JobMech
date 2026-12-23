@@ -1360,6 +1360,7 @@ export default {
   '{0} suggestions of the editor were not used, because a fact would have been lost or added.': '{0} sugestões do revisor não foram usadas, porque um fato seria perdido ou acrescentado.',
   '{0} suggestion of the editor was not used, because a fact would have been lost or added.': '{0} sugestão do revisor não foi usada, porque um fato seria perdido ou acrescentado.',
   'No longer in the CV: {0}.': 'Não está mais no currículo: {0}.',
+  'Only {0} words are left of the letter. The version before is in History below.': 'Sobraram só {0} palavras da carta. A versão de antes está no Histórico, logo abaixo.',
   'Not in your material: {0}. See the Review tab.': 'Não está no seu material: {0}. Veja a aba Revisão.',
   'Free models are limited to roughly 20 requests a minute and 50 a day. One application uses about 5 requests.': 'Os modelos gratuitos têm limite de cerca de 20 pedidos por minuto e 50 por dia. Uma candidatura usa cerca de 5 pedidos.',
   'The Flash models are free up to a daily limit. The Pro models usually need a paid plan.': 'Os modelos Flash são gratuitos até um limite diário. Os modelos Pro costumam exigir um plano pago.',

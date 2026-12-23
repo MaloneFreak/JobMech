@@ -448,6 +448,7 @@ One entry per sentence. An empty list is the right answer when everything is sup
 
 export function refinePrompt(app, memory, target, instruction, doc, opts = {}) {
   const what = target === 'cv' ? 'CV' : 'COVER LETTER';
+  const size = target === 'letter' ? (doc.paragraphs || []).join(' ').split(/\s+/).filter(Boolean).length : 0;
   const jobText = opts.jobText != null ? opts.jobText : app.job.text;
   const user = `TARGET JOB: ${jobLine(app)}${target === 'letter' ? contactLine(app) : ''}
 DOCUMENT LANGUAGE: ${languageDirective(app)}
@@ -474,6 +475,7 @@ ${instruction}
 """
 
 Apply the request. Change only what it requires and keep everything else word for word. All ground rules still hold: if the request could only be met by inventing facts, do not invent; go as far as the material allows.
+Asked for something shorter, without a number: take out about a third, the least relevant part first${size ? `, so that about ${Math.round(size * 0.67)} of the ${size} words in "paragraphs" remain` : ''}. The strongest evidence, the practical points the employer needs and the closing sentence stay.
 
 Return the complete updated ${what} as ONE JSON object with exactly the same keys and structure as the current one, plus a key "note": one sentence in ${userLanguage()} saying what you changed, or why you could not.`;
   return { system: header(app, target, opts.style), user };

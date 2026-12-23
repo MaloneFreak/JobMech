@@ -653,6 +653,10 @@ export async function refine(app, target, instruction, hooks = {}) {
     const gone = [...doc.experience.map((e) => e.company || e.role), ...doc.education.map((e) => e.institution || e.degree)].filter((x) => x && !now.includes(flat(x)));
     if (gone.length) warnings.push(tr`No longer in the CV: ${[...new Set(gone)].join(', ')}.`);
   }
+  const size = (l) => words(l.paragraphs.join(' '));
+  if (target === 'letter' && size(app.letter) < size(doc) / 2 && size(app.letter) < country(app.country).letterWords[0] / 2) {
+    warnings.push(tr`Only ${size(app.letter)} words are left of the letter. The version before is in History below.`);
+  }
   const added = [...new Set(wrong())].filter((m) => !before.has(m));
   if (added.length) warnings.push(tr`Not in your material: ${added.slice(0, 4).join(', ')}. See the Review tab.`);
   return { note: str(res.note), warning: warnings.join(' ') };

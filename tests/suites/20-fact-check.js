@@ -223,6 +223,10 @@ BTS Tourisme, Lycée Exemple, Lyon, 2019 à 2021.`,
   // ---- a change on request
   const r = await pipe.refine(window.__studio.app, 'cv', 'Make the profile one sentence', {});
   eq('a harmless change raises no warning', [!!r.note, r.warning], [true, '']);
+  mock.failNext['refine-letter'] = JSON.stringify({ paragraphs: ['Ich kenne Tableau und bewerbe mich.'], salutation: 'Sehr geehrte Damen und Herren,', note: 'done' });
+  const cut = await pipe.refine(window.__studio.app, 'letter', 'Shorter', {});
+  ok('one that leaves a stump, or brings in a tool of its own, does', /Only 6 words are left/.test(cut.warning) && /Not in your material: Tableau/.test(cut.warning), cut);
+  eq('and the contact person is still greeted by name', window.__studio.app.letter.salutation.includes('Albers'), true);
   await main.navigate('applications');
   await store.saveApp(Object.assign(await store.getApp(id), keep));
   await sleep(30);
