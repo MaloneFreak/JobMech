@@ -3,9 +3,9 @@
 // and adapts automatically when a provider reports a tight token limit.
 import { chat, chatJson, AiError, activeConfig, learnedLimitFor, noteLimit } from './client.js';
 import { budgetFor, cleanJobText, cleanStoryText, compactMemory, estimateTokens, hashText, splitStoryChunks } from './context.js';
-import { analysisPrompt, cvPrompt, letterPrompt, humanizePrompt, refinePrompt, tidyPrompt, interviewPrompt, digestPrompt, searchPrompt, compactCv, sampleBlock } from './prompts.js';
+import { analysisPrompt, cvPrompt, letterPrompt, humanizePrompt, refinePrompt, tidyPrompt, interviewPrompt, messagePrompt, digestPrompt, searchPrompt, compactCv, sampleBlock } from './prompts.js';
 import { store as disk } from '../host.js';
-import { state, activeSample } from '../store.js';
+import { state, activeSample, loadUnfinished, saveUnfinished, dropUnfinished } from '../store.js';
 import { country } from '../countries.js';
 import { normalizeLang } from '../doclang.js';
 import { sanitize, sanitizeDocs, textFields } from '../humanizer.js';
@@ -259,14 +259,34 @@ function snapshot(app, label) {
   app.history = app.history.slice(0, 8);
 }
 
+// ---- what was finished when a run broke off
+
+const KEEP_PARTS_DAYS = 14;
+
+/** Everything the texts are made from. The AI model is not part of it: a free plan that is used up is a reason to go on with another one. */
+const inputsOf = (app) => {
+  const { profile, memory } = state;
+  const an = (app.job && app.job.analysis) || null;
+  return hashText(JSON.stringify([app.title, app.company, app.location, app.country, app.language, app.languageName, (app.job && app.job.text) || '', an, app.answers, app.extraNotes || '',
+    profile, memory.story, memory.facts.map((f) => [f.fact, f.q, f.a]), memory.gaps, activeSample()]));
+};
+
+/** The finished parts of an earlier attempt at these very documents: { cv, letter }, or null. */
+export async function finishedParts(app) {
+  const p = app.id ? await loadUnfinished(app.id).catch(() => null) : null;
+  if (!p || !p.cv || p.inputs !== inputsOf(app) || !(Date.now() - Date.parse(p.at) < KEEP_PARTS_DAYS * 86400000)) return null;
+  return p;
+}
+
 // What a rewrite replaces. It reaches the application in one go, when everything is written.
 const WRITTEN = ['cv', 'letter', 'labels', 'pending', 'editNotes', 'history', 'legacy', 'generatedAt'];
 
 /**
  * Writes both documents for an application, stores them on `app` and returns it. When it fails or is cancelled halfway,
- * `app` stays exactly as it was: never a new CV next to the old letter.
- * hooks: { signal, onStage(id, state, detail), onDelta(text), onStatus(message) }
- * stages: cv, letter, edit
+ * `app` stays exactly as it was: never a new CV next to the old letter. The parts that were finished are kept in a file
+ * of their own, and the next attempt goes on from there, unless something the texts are made from has changed.
+ * hooks: { signal, onStage(id, state, detail), onDelta(text), onStatus(message), fresh }
+ * stages: cv, letter, edit. State 'kept': taken over from the earlier attempt. fresh: use nothing of it.
  */
 export async function generateDocuments(target, hooks = {}) {
   const app = { ...target, history: [...(target.history || [])] };
@@ -274,48 +294,64 @@ export async function generateDocuments(target, hooks = {}) {
   const base = { signal, onDelta, onStatus };
   const analysis = app.job && app.job.analysis;
   snapshot(app, tr('Before regenerating'));
+  const kept = hooks.fresh ? null : await finishedParts(app);
+  const parts = { inputs: inputsOf(app), at: new Date().toISOString() };
+  const keep = async (part) => { Object.assign(parts, clone(part)); if (app.id) await saveUnfinished(app.id, parts).catch(() => {}); };
 
-  onStage('cv', 'run');
-  const rawCv = await runBudgeted('cv', ({ budget, scale, digest }) => {
-    const { style, cost } = styleInput(app, budget, scale);
-    const avail = Math.max(1200, Math.floor((budget.maxInput - 1740 - cost) * scale));
-    const jobCap = Math.max(450, Math.min(1800, Math.floor(avail * 0.34)));
-    const memCap = Math.max(700, avail - jobCap);
-    const jobText = cleanJobText((app.job && app.job.text) || '', jobCap);
-    const mem = memoryInput('cv', { jobText, analysis, maxTokens: memCap, digest });
-    return chatJson({
-      ...cvPrompt(app, mem, { jobText, style }), ...base, temperature: 0.55, effort: 'medium', expectedOut: budget.expectedOut, task: 'cv',
-      validate: (o) => Array.isArray(o.experience) || Array.isArray(o.education) || typeof o.summary === 'string',
-    });
-  }, base);
-  app.cv = normalizeCv(rawCv, app);
-  app.labels = app.language === 'other' && rawCv.labels && typeof rawCv.labels === 'object' ? rawCv.labels : null;
-  app.pending = {
-    facts: arr(rawCv.facts).map(str).filter(Boolean).slice(0, 8),
-    gaps: arr(rawCv.gaps).map(str).filter(Boolean).slice(0, 8),
-  };
-  if (!app.cv.experience.length && !app.cv.education.length) {
-    throw new AiError(tr('The AI returned an empty CV. Your background may be missing: check Memory, then try again.'), { kind: 'format' });
+  if (kept) {
+    Object.assign(app, { cv: kept.cv, labels: kept.labels, pending: kept.pending });
+    Object.assign(parts, { cv: kept.cv, labels: kept.labels, pending: kept.pending });
+    onStage('cv', 'kept');
+  } else {
+    onStage('cv', 'run');
+    const rawCv = await runBudgeted('cv', ({ budget, scale, digest }) => {
+      const { style, cost } = styleInput(app, budget, scale);
+      const avail = Math.max(1200, Math.floor((budget.maxInput - 1740 - cost) * scale));
+      const jobCap = Math.max(450, Math.min(1800, Math.floor(avail * 0.34)));
+      const memCap = Math.max(700, avail - jobCap);
+      const jobText = cleanJobText((app.job && app.job.text) || '', jobCap);
+      const mem = memoryInput('cv', { jobText, analysis, maxTokens: memCap, digest });
+      return chatJson({
+        ...cvPrompt(app, mem, { jobText, style }), ...base, temperature: 0.55, effort: 'medium', expectedOut: budget.expectedOut, task: 'cv',
+        validate: (o) => Array.isArray(o.experience) || Array.isArray(o.education) || typeof o.summary === 'string',
+      });
+    }, base);
+    app.cv = normalizeCv(rawCv, app);
+    app.labels = app.language === 'other' && rawCv.labels && typeof rawCv.labels === 'object' ? rawCv.labels : null;
+    app.pending = {
+      facts: arr(rawCv.facts).map(str).filter(Boolean).slice(0, 8),
+      gaps: arr(rawCv.gaps).map(str).filter(Boolean).slice(0, 8),
+    };
+    if (!app.cv.experience.length && !app.cv.education.length) {
+      throw new AiError(tr('The AI returned an empty CV. Your background may be missing: check Memory, then try again.'), { kind: 'format' });
+    }
+    await keep({ cv: app.cv, labels: app.labels, pending: app.pending });
+    onStage('cv', 'done');
   }
-  onStage('cv', 'done');
 
-  onStage('letter', 'run');
-  const rawLetter = await runBudgeted('letter', ({ budget, scale, digest }) => {
-    const cvTok = estimateTokens(compactCv(app.cv));
-    const { style, cost } = styleInput(app, budget, scale);
-    const avail = Math.max(1000, Math.floor((budget.maxInput - 1590 - cvTok - cost) * scale));
-    const jobCap = Math.max(420, Math.min(1600, Math.floor(avail * 0.38)));
-    const memCap = Math.max(550, avail - jobCap);
-    const jobText = cleanJobText((app.job && app.job.text) || '', jobCap);
-    const mem = memoryInput('letter', { jobText, analysis, cv: app.cv, maxTokens: memCap, digest });
-    return chatJson({
-      ...letterPrompt(app, mem, state.profile, { jobText, style }), ...base, temperature: 0.65, effort: 'medium', expectedOut: budget.expectedOut, task: 'letter',
-      validate: (o) => Array.isArray(o.paragraphs) || typeof o.paragraphs === 'string' || typeof o.body === 'string',
-    });
-  }, base);
-  app.letter = normalizeLetter(rawLetter, app);
-  if (!app.letter.paragraphs.length) throw new AiError(tr('The AI returned an empty cover letter. Try again.'), { kind: 'format' });
-  onStage('letter', 'done');
+  if (kept && kept.letter) {
+    app.letter = kept.letter;
+    onStage('letter', 'kept');
+  } else {
+    onStage('letter', 'run');
+    const rawLetter = await runBudgeted('letter', ({ budget, scale, digest }) => {
+      const cvTok = estimateTokens(compactCv(app.cv));
+      const { style, cost } = styleInput(app, budget, scale);
+      const avail = Math.max(1000, Math.floor((budget.maxInput - 1590 - cvTok - cost) * scale));
+      const jobCap = Math.max(420, Math.min(1600, Math.floor(avail * 0.38)));
+      const memCap = Math.max(550, avail - jobCap);
+      const jobText = cleanJobText((app.job && app.job.text) || '', jobCap);
+      const mem = memoryInput('letter', { jobText, analysis, cv: app.cv, maxTokens: memCap, digest });
+      return chatJson({
+        ...letterPrompt(app, mem, state.profile, { jobText, style }), ...base, temperature: 0.65, effort: 'medium', expectedOut: budget.expectedOut, task: 'letter',
+        validate: (o) => Array.isArray(o.paragraphs) || typeof o.paragraphs === 'string' || typeof o.body === 'string',
+      });
+    }, base);
+    app.letter = normalizeLetter(rawLetter, app);
+    if (!app.letter.paragraphs.length) throw new AiError(tr('The AI returned an empty cover letter. Try again.'), { kind: 'format' });
+    await keep({ letter: app.letter });
+    onStage('letter', 'done');
+  }
 
   app.editNotes = [];
   if (state.settings.ai.humanize) {
@@ -336,6 +372,7 @@ export async function generateDocuments(target, hooks = {}) {
   app.legacy = false;
   app.generatedAt = new Date().toISOString();
   for (const k of WRITTEN) target[k] = app[k];
+  if (app.id) await dropUnfinished(app.id);
   return target;
 }
 
@@ -557,6 +594,47 @@ export function interviewText(app) {
   block(tr('QUESTIONS YOU CAN ASK'), p.ask);
   block(tr('KEEP IN MIND'), p.watch);
   return out.join('\n').trim() + '\n';
+}
+
+// ---------------------------------------------------------------------------------- messages to the employer
+
+/** thanks: right after an interview. news: no answer to the application yet. after: no answer since the interview. */
+export const MESSAGE_KINDS = ['news', 'thanks', 'after'];
+
+/**
+ * Writes a short message to the employer and stores it as app.messages[kind].
+ * opts: { kind, channel: 'mail' | 'chat', language, person, notes }. person: who it goes to; notes: what was talked about.
+ */
+export async function writeMessage(app, opts, hooks = {}) {
+  const kind = MESSAGE_KINDS.includes(opts.kind) ? opts.kind : 'news';
+  const channel = opts.channel === 'chat' ? 'chat' : 'mail';
+  const lang = opts.language || app.language || 'en';
+  const doc = { country: app.country, language: lang, languageName: app.languageName };
+  const analysis = app.job && app.job.analysis;
+  const res = await runBudgeted('message', ({ budget, scale, digest }) => {
+    const { style, cost } = styleInput({ ...app, language: lang }, budget, scale);
+    const letterTok = estimateTokens(((app.letter && app.letter.paragraphs) || []).join('\n'));
+    const avail = Math.max(800, Math.floor((budget.maxInput - 1300 - letterTok - cost) * scale));
+    const jobCap = Math.max(300, Math.min(900, Math.floor(avail * 0.35)));
+    const jobText = cleanJobText((app.job && app.job.text) || '', jobCap);
+    const mem = memoryInput('letter', { jobText, analysis, cv: app.cv, maxTokens: Math.max(450, Math.min(1400, avail - jobCap)), digest });
+    return chatJson({
+      ...messagePrompt({ ...app, ...doc }, mem, state.profile, { ...opts, kind, channel, jobText, style }),
+      signal: hooks.signal, onDelta: hooks.onDelta, onStatus: hooks.onStatus,
+      temperature: 0.5, effort: 'low', expectedOut: budget.expectedOut, task: 'message',
+      validate: (o) => Array.isArray(o.paragraphs) || typeof o.paragraphs === 'string',
+    });
+  }, hooks);
+  const s = (v) => sanitize(str(v), { country: app.country, lang });
+  const paragraphs = (Array.isArray(res.paragraphs) ? res.paragraphs : String(res.paragraphs || '').split(/\n{2,}/)).map(s).filter(Boolean);
+  if (!paragraphs.length) throw new AiError(tr('The AI returned an empty message. Try again.'), { kind: 'format' });
+  const text = [s(res.salutation), ...paragraphs, [s(res.closing), state.profile.fullName].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
+  const message = {
+    kind, channel, language: lang, person: str(opts.person), notes: str(opts.notes), at: new Date().toISOString(),
+    subject: channel === 'mail' ? s(res.subject).replace(/^(betreff|subject|assunto|objet|asunto|oggetto)\s*:\s*/i, '') : '', text,
+  };
+  app.messages = { ...(app.messages || {}), [kind]: message };
+  return message;
 }
 
 /** Turns raw question/answer pairs in memory into clean standalone facts and known gaps, in safe batches. */

@@ -1,7 +1,7 @@
 // The screens in Brazilian Portuguese. run.ps1 changes the language and loads the page again before this suite, because
 // the language is settled while the page loads. Suites 01 to 15 are the same screens in English.
 T.run('16-portuguese', async () => {
-  const { ok, eq, throws, waitFor, $, $$, byText, type, mod, sleep, toastText, dialogClick } = T;
+  const { ok, eq, throws, waitFor, $, $$, byText, type, mod, sleep, toastText, dialogClick, menuClick } = T;
   const i18n = await mod('i18n.js');
   const { tr } = i18n;
   const pt = (await mod('i18n/pt.js')).default;
@@ -167,6 +167,19 @@ T.run('16-portuguese', async () => {
   look('interview');
   const { interviewText } = await mod('ai/pipeline.js');
   ok('the copied notes have Portuguese headings', /FALE SOBRE VOCÊ/.test(interviewText(await store.getApp(id))) && !/LIKELY QUESTIONS/.test(interviewText(await store.getApp(id))));
+  byText('.inspector .seg button', 'Mensagens').click(); await sleep(60);
+  for (const kind of ['Pedir retorno', 'Cobrar', 'Agradecer']) {
+    const b = byText('.inspector .seg button', kind);
+    if (!ok('a message of the kind ' + kind, !!b)) continue;
+    b.click(); await sleep(60); look('message, ' + kind);
+  }
+  btn(tr('Write the message')).click();
+  ok('a thank-you without notes asks for them first', await waitFor(() => /Clique de novo/.test(toastText())), toastText());
+  look('message without notes');
+  btn(tr('Write the message')).click();
+  ok('a message is written', await waitFor(() => btn(tr('Copy')), 20000), $('.inspector').textContent.slice(0, 300));
+  await remember(FIX, await store.getApp(id));
+  look('message written');
   for (const label of ['Baixar', 'Mais']) {
     const b = $$('.studio button, #view button').find((x) => x.offsetParent && (x.textContent.trim() === label || x.title === label));
     if (!ok(`the studio has the menu ${label}`, !!b)) continue;
@@ -185,10 +198,40 @@ T.run('16-portuguese', async () => {
   await dialogClick('Cancelar');
   await closeAll();
 
+  // dates, response rate, trash
+  const day = (n) => util.addDays(util.isoDate(), n);
+  const extra = [];
+  for (const [status, dates] of [['applied', { followUpAt: day(-2) }], ['interview', { interviewAt: day(1) + 'T14:00' }], ['interview', { interviewAt: day(-1) + 'T10:00' }]]) {
+    const a = Object.assign(util.clone(await store.getApp(id)), { id: util.uid('app'), messages: {} });
+    store.moveTo(a, 'applied', day(-9));
+    if (status !== 'applied') store.moveTo(a, status, day(-3));
+    await store.saveApp(Object.assign(a, dates));
+    extra.push(a.id);
+  }
+  await main.navigate('applications');
+  await waitFor(() => $('.soon'));
+  btn(tr('Response rate')).click();
+  await waitFor(() => $('.table.rates'));
+  look('applications with dates');
+  btn('Por tipo de vaga').click(); await sleep(60); look('response rate by kind of job');
+  for (const kind of ['followup', 'interview', 'thanks']) {
+    const pill = $('.table .step-pill.' + kind);
+    if (!ok('a step of the kind ' + kind, !!pill, $('.table').textContent.slice(0, 400))) continue;
+    pill.click(); await sleep(60); look('step, ' + kind); await closeAll();
+  }
+  $('.table button[title="Mais"]').click();
+  await menuClick('Entrevista e lembrete');
+  await waitFor(() => $('.overlay')); look('dates'); await closeAll();
+  for (const x of extra) await store.removeApp(x);
+  await remember(FIX, await store.listTrash());
+  btn(tr('Trash')).click(); await waitFor(() => $('.overlay .soon-row')); look('trash'); await closeAll();
+  await store.emptyTrash();
+  btn(tr('Trash')).click(); await waitFor(() => $('.overlay')); await sleep(60); look('empty trash'); await closeAll();
+
   // memory and settings, tab by tab
   state.memory.facts.push({ id: 'f_hand', label: 'Added by hand', date: '2026-01-02', fact: 'Zwei neue Kolleginnen eingearbeitet.', q: '', a: '' });
   await store.saveMemory();
-  for (const [name, tabs] of [['memory', ['profile', 'story', 'facts', 'style', 'file']], ['settings', ['ai', 'local', 'docs', 'look', 'data']]]) {
+  for (const [name, tabs] of [['memory', ['profile', 'story', 'facts', 'style', 'file']], ['settings', ['ai', 'local', 'docs', 'look', 'alerts', 'data']]]) {
     for (const tab of tabs) {
       await main.navigate(name, { tab }); await sleep(tab === 'local' ? 1500 : 250);
       await remember(FIX, await store.getApp(id));
@@ -197,6 +240,8 @@ T.run('16-portuguese', async () => {
       if (tab === 'facts') ok('a fact added while the app was in English is labelled in Portuguese', /Adicionado à mão · 2026-01-02/.test(view()), view().slice(0, 600));
     }
   }
+  btn(tr('Go back to a day')).click();
+  await waitFor(() => $('.overlay')); await sleep(60); look('go back to a day'); await closeAll();
   const real = state.settings.ai.provider;
   const address = state.settings.ai.endpoints.ollama;
   state.settings.ai.endpoints.ollama = `http://127.0.0.1:${window.__fakeAiPort}`;       // no provider on the internet is asked for its models
@@ -266,7 +311,7 @@ T.run('16-portuguese', async () => {
     for (const c of ['de', 'br']) { boards.BOARDS[c].splice(0, boards.BOARDS[c].length, ...realBoards[c]); await engine.remove(c); }
   }
 
-  ok('every screen was looked at', screens >= 30, screens);
+  ok('every screen was looked at', screens >= 50, screens);
   eq('no English is left on any screen', [...new Set(english)], []);
   eq('every button has room for its text', [...new Set(cut)], []);
   eq('no text was asked for that has no translation', [...i18n.missing], []);
@@ -284,8 +329,8 @@ T.run('16-portuguese', async () => {
   eq('names inside a sentence', [i18n.inline(i18n.tr('German')), i18n.tr`${3} pages`, i18n.tr`${1} page`], ['alemão', '3 páginas', '1 página']);
   await throws('a file that is gone', () => host.fs.open(state.info.dataDir + '\\exports\\nothing.pdf'), /não está mais lá|só abre documentos/);
   await throws('a server that does not answer', () => host.http({ url: 'http://127.0.0.1:9/', timeoutMs: 8000 }), /Nada responde em|Não foi possível/);
-  eq('messages with a name inside', [i18n.fromHost('"CV.pdf" is open in another program. Close it and save again.'), i18n.fromHost('Could not reach api.groq.com. Check your internet connection.'), i18n.fromHost('Something nobody knows')],
-    ['"CV.pdf" está aberto em outro programa. Feche-o e salve de novo.', 'Não foi possível acessar api.groq.com. Confira sua conexão com a internet.', 'Something nobody knows']);
+  eq('messages with a name inside', [i18n.fromHost('"CV.pdf" is open in another program. Close it and save again.'), i18n.fromHost('Could not reach api.groq.com. Check your internet connection.'), i18n.fromHost('The daily backup could not be written: x'), i18n.fromHost('Something nobody knows')],
+    ['"CV.pdf" está aberto em outro programa. Feche-o e salve de novo.', 'Não foi possível acessar api.groq.com. Confira sua conexão com a internet.', 'Não foi possível gravar a cópia diária: x', 'Something nobody knows']);
   const { describeHttpError } = await mod('ai/providers.js');
   ok('answers of an AI service', /recusou a chave de API/.test(describeHttpError(401, '', 'Groq')) && /Espere um minuto/.test(describeHttpError(429, '', 'Groq')), describeHttpError(401, '', 'Groq'));
   await main.navigate('applications');

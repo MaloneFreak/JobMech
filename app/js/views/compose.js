@@ -1,10 +1,10 @@
 // New application: (1) your background + the job posting, (2) fit, questions and design, then the documents.
-import { linkApp } from '../radar/engine.js';
+import { linkApp, getJob } from '../radar/engine.js';
 import { app as hostApp } from '../host.js';
 import { state, subscribe, newApp, getApp, saveApp, saveMemory, loadDraft, saveDraft, clearDraft } from '../store.js';
 import { h, ic, mount, clear, toast, field, switchEl, busy } from '../ui.js';
 import { storyEditor } from './parts.js';
-import { analyzeJob } from '../ai/pipeline.js';
+import { analyzeJob, finishedParts } from '../ai/pipeline.js';
 import { readiness } from '../ai/client.js';
 import { COUNTRIES, country, family, paper, PHOTO_TEXT } from '../countries.js';
 import { LANGS, langName } from '../doclang.js';
@@ -138,6 +138,8 @@ export async function mount$(root, params, shell) {
         app.answers = mergeAnswers(app.answers, an.questions);
         if (!ctx.app || app.country !== market) app.design.photo = !!state.photo && country(app.country).photo === 'expected';
         if (ctx.url) app.url = ctx.url;
+        const ad = ctx.radarId ? getJob(ctx.radarId) : null;
+        if (ad && ad.verdict && ad.verdict.kinds.length === 1) [app.jobType] = ad.verdict.kinds;
         await saveApp(app);
         if (ctx.radarId) await linkApp(ctx.radarId, app.id).catch(() => {});
         await clearDraft().catch(() => {});
@@ -253,6 +255,8 @@ export async function mount$(root, params, shell) {
     // ---- actions
     const memSw = switchEl(ctx.saveToMemory, (v) => { ctx.saveToMemory = v; }, tr('Save my answers to memory'));
     const gen = h('button.btn.btn-accent.btn-lg', ic('sparkles', 17), app.cv ? tr('Write the documents again') : tr('Write my CV and cover letter'));
+    const goOn = h('span.small.muted.hidden', tr('The CV of the last attempt is kept.'));
+    finishedParts(app).then((p) => { if (p) { gen.lastChild.textContent = tr('Continue writing'); goOn.classList.remove('hidden'); } }).catch(() => {});
     gen.addEventListener('click', async () => {
       const ready = await readiness();
       if (!ready.ok) { toast(ready.reason, { type: 'bad', action: { label: tr('Open Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
@@ -281,7 +285,7 @@ export async function mount$(root, params, shell) {
           h('div', h('div.eyebrow.mb-8', tr('Font')), fnt))),
       h('div.actionbar',
         h('button.btn.btn-ghost', { onclick: async () => { await save.flush(); leave = null; ctx.jobText = app.job.text; stepOne(); } }, ic('arrowLeft', 16), tr('Back')),
-        h('div.grow'), memSw, gen));
+        h('div.grow'), goOn, memSw, gen));
   }
 
   if (ctx.app && ctx.app.job && ctx.app.job.analysis) stepTwo();

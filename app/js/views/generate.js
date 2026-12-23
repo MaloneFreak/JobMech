@@ -1,6 +1,6 @@
 // Runs the writing pipeline behind a progress dialog, and stores what the candidate told us in memory.
 import { h, ic, mount, clear, openOverlay } from '../ui.js';
-import { generateDocuments } from '../ai/pipeline.js';
+import { generateDocuments, finishedParts } from '../ai/pipeline.js';
 import { state, saveApp, addFacts, addGaps, saveMemory, activeSample } from '../store.js';
 import { isoDate } from '../util.js';
 import { country } from '../countries.js';
@@ -11,7 +11,8 @@ const readable = (t) => String(t || '').replace(/\\n/g, ' ').replace(/\\"/g, 'â€
 
 /**
  * Shows the progress dialog and writes the documents into `app`.
- * Resolves true when the documents are ready (already saved), false when cancelled or closed after an error.
+ * Resolves true when the documents are ready (already saved), false when cancelled or closed after an error. What an
+ * earlier attempt had finished is used again; the button "Write everything again" starts from nothing.
  */
 export function runGeneration(app) {
   return new Promise((resolve) => {
@@ -46,21 +47,26 @@ export function runGeneration(app) {
 
     let ctrl = null;
     let timer = null;
+    let kept = 0;                          // stages taken over from an earlier attempt
+    let again = false;                     // the user wants everything new: this attempt stops, and one from nothing begins
     const close = (ok) => { clearInterval(timer); state.writing = false; away(); resolve(ok); };
 
     const setRow = (id, st, detail) => {
       const r = rows[id];
       if (!r) return;
-      r.row.className = 'gs' + (st === 'run' ? ' on' : st === 'done' ? ' done' : st === 'fail' ? ' fail' : '');
+      r.row.className = 'gs' + (st === 'run' ? ' on' : st === 'done' || st === 'kept' ? ' done' : st === 'fail' ? ' fail' : '');
       clear(r.icEl);
       if (st === 'run') { r.icEl.appendChild(h('span.spinner', { style: { width: '12px', height: '12px' } })); r.started = performance.now(); }
+      else if (st === 'kept') { r.icEl.appendChild(ic('check', 12)); r.sub.textContent = tr('Kept from the last attempt, costs nothing again'); }
       else if (st === 'done') { r.icEl.appendChild(ic('check', 12)); r.tm.textContent = r.started ? Math.round((performance.now() - r.started) / 1000) + ' s' : ''; }
       else if (st === 'fail') { r.icEl.appendChild(ic('alert', 12)); r.sub.textContent = detail || tr('Skipped'); }
       else if (st === 'skip') { r.icEl.appendChild(ic('minus', 12)); r.sub.textContent = tr('Turned off in Settings'); }
     };
 
-    const start = async () => {
+    const start = async (fresh = false) => {
       state.writing = true;
+      kept = 0;
+      again = false;
       ctrl = new AbortController();
       title.textContent = tr('Writing your application');
       status.textContent = '';
@@ -70,6 +76,10 @@ export function runGeneration(app) {
       const cancel = h('button.btn', { onclick: () => { ctrl.abort(); } }, tr('Cancel'));
       mount(foot, cancel);
       cancel.focus();
+      const onStage = (id, st, detail) => {
+        setRow(id, st, detail);
+        if (st === 'kept' && ++kept === 1) foot.prepend(h('button.btn.btn-ghost', { onclick: () => { again = true; ctrl.abort(); } }, tr('Write everything again')));
+      };
       timer = setInterval(() => {
         for (const s of steps) {
           const r = rows[s.id];
@@ -79,8 +89,8 @@ export function runGeneration(app) {
       try {
         if (!app.letterDate) app.letterDate = isoDate();
         await generateDocuments(app, {
-          signal: ctrl.signal,
-          onStage: setRow,
+          signal: ctrl.signal, fresh,
+          onStage,
           onDelta: (t) => { live.textContent = readable(t); status.textContent = ''; },
           onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking before it writes') : m; },
         });
@@ -90,15 +100,18 @@ export function runGeneration(app) {
       } catch (e) {
         clearInterval(timer);
         state.writing = false;
-        if (e && e.name === 'AbortError') { close(false); return; }
+        if (e && e.name === 'AbortError') { if (again) start(true); else close(false); return; }
         for (const s of steps) if (rows[s.id].row.classList.contains('on')) setRow(s.id, 'fail', tr('Stopped here'));
         title.textContent = tr('The AI could not finish');
         live.textContent = '';
         status.textContent = e && e.message ? e.message : String(e);
         status.style.color = 'var(--bad)';
+        const parts = await finishedParts(app).catch(() => null);
+        const where = parts ? (parts.letter ? tr('CV and letter are finished and kept. Continuing starts with the editing.') : tr('The CV is finished and kept. Continuing starts with the letter and costs only the rest.')) : '';
+        if (where) status.append(h('div.soft.mt-4', { style: { color: 'var(--ink-2)' } }, where));
         mount(foot,
           h('button.btn', { onclick: () => close(false) }, tr('Close')),
-          h('button.btn.btn-primary', { onclick: start }, ic('refresh', 15), tr('Try again')));
+          h('button.btn.btn-primary', { onclick: () => start() }, ic('refresh', 15), parts ? tr('Continue') : tr('Try again')));
       }
     };
     start();

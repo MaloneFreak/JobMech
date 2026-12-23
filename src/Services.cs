@@ -104,8 +104,11 @@ namespace JobMech
             switch (method)
             {
                 case "app.info": return AppInfo();
-                case "app.quit": form.BeginInvoke((MethodInvoker)delegate { form.Close(); }); return true;
-                case "app.closeAnswer": form.CloseAnswer(B(p, "stay", false)); return true;
+                case "app.quit": form.BeginInvoke((MethodInvoker)delegate { form.Quit(); }); return true;
+                case "app.closeAnswer": form.CloseAnswer(B(p, "stay", false), B(p, "hide", false)); return true;
+                case "app.background": form.SetTray(B(p, "on", false), S(p, "open", "Open JobMech"), S(p, "quit", "Quit")); return true;
+                case "app.notify": form.Notify(S(p, "title", "JobMech"), S(p, "text"), S(p, "route")); return true;
+                case "app.autostart": return Autostart(p);
                 case "app.reload": form.ReloadPage(); return true;
                 case "app.devtools": form.OpenDevTools(); return true;
 
@@ -127,6 +130,9 @@ namespace JobMech
 
                 case "data.export": return DataExport(p);
                 case "data.import": return DataImport(p);
+                case "data.autoBackup": return AutoBackup();
+                case "data.backups": return ListBackups();
+                case "data.backupFolder": return BackupFolder(p);
 
                 case "fs.write": return FsWrite(p);
                 case "fs.exists": return File.Exists(S(p, "path")) || Directory.Exists(S(p, "path"));
@@ -159,6 +165,7 @@ namespace JobMech
                 "documentsDir", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 "desktopDir", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 "os", Environment.OSVersion.Version.ToString(),
+                "listSeparator", System.Globalization.CultureInfo.CurrentCulture.TextInfo.ListSeparator,
                 "locale", System.Globalization.CultureInfo.CurrentUICulture.Name);
         }
 
@@ -172,7 +179,7 @@ namespace JobMech
             if (!full.StartsWith(Program.DataDir + "\\", StringComparison.OrdinalIgnoreCase))
                 throw new UserException("Storage path is outside the data folder.");
             if (full.StartsWith(Path.Combine(Program.DataDir, ".webview"), StringComparison.OrdinalIgnoreCase) ||
-                IsKeyFile(Path.GetFileName(full)))
+                IsKeyFile(Path.GetFileName(full)) || string.Equals(Path.GetFileName(full), FolderFile, StringComparison.OrdinalIgnoreCase))
                 throw new UserException("That file is managed by JobMech.");
             return full;
         }
@@ -360,7 +367,7 @@ namespace JobMech
         /// <summary>
         /// Parts of the data folder that belong to this PC or this Windows account and therefore
         /// stay out of a backup and survive a restore: the browser profile, logs, earlier safety
-        /// copies, test output, the encrypted API keys and the window position.
+        /// copies, test output, the encrypted API keys, the window position and the second backup folder.
         /// </summary>
         private static bool StaysLocal(string rel)
         {
@@ -368,7 +375,7 @@ namespace JobMech
             string first = rel.Split('/')[0].ToLowerInvariant();
             if (first == ".webview" || first == "logs" || first == "backups" || first == "dev-out") return true;
             string name = rel.Substring(rel.LastIndexOf('/') + 1).ToLowerInvariant();
-            return IsKeyFile(name) || name == "window.json" || name == ".port" ||
+            return IsKeyFile(name) || name == "window.json" || name == ".port" || name == FolderFile ||
                    name.Contains(".tmp-") || name.StartsWith(".write-test-") || name.EndsWith(".part");
         }
 
@@ -407,7 +414,7 @@ namespace JobMech
                     ZipArchiveEntry e = zip.CreateEntry(rel.Replace('\\', '/'), CompressionLevel.Optimal);
                     e.LastWriteTime = File.GetLastWriteTime(full);
                     using (Stream es = e.Open())
-                    using (FileStream src = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (FileStream src = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                         src.CopyTo(es);
                 }
             }
@@ -426,11 +433,159 @@ namespace JobMech
             return Obj("path", path, "files", n, "size", new FileInfo(path).Length);
         }
 
+        // ---- one backup a day, without being asked
+
+        private const string AutoPrefix = "auto-";
+        private const string FolderFile = "backup-folder.txt";
+        private const int KeepDays = 7;
+        private const int KeepMonths = 6;
+
+        /// <summary>The daily backups in a folder, newest first. Their names end in the date: auto-20261223.zip.</summary>
+        private static List<string> DailyBackups(string dir, string prefix)
+        {
+            List<string> found = new List<string>();
+            if (!Directory.Exists(dir)) return found;
+            foreach (string f in Directory.GetFiles(dir, prefix + "*.zip"))
+            {
+                string day = Path.GetFileNameWithoutExtension(f).Substring(prefix.Length);
+                int n;
+                if (day.Length == 8 && int.TryParse(day, out n)) found.Add(f);
+            }
+            found.Sort(StringComparer.OrdinalIgnoreCase);
+            found.Reverse();
+            return found;
+        }
+
+        /// <summary>Keeps the last seven days with a backup and, of the time before, the last one of each month, for half a year.</summary>
+        private static void Thin(string dir, string prefix)
+        {
+            List<string> all = DailyBackups(dir, prefix);
+            HashSet<string> months = new HashSet<string>();
+            for (int i = KeepDays; i < all.Count; i++)
+            {
+                string month = Path.GetFileNameWithoutExtension(all[i]).Substring(prefix.Length, 6);
+                if (months.Count < KeepMonths && months.Add(month)) continue;
+                try { File.Delete(all[i]); } catch { }
+            }
+        }
+
+        /// <summary>
+        /// Writes today's backup into backups\ unless there is one, or nothing changed since the last. It runs on the
+        /// window's own thread like every other access to the data, so no file changes while it is being copied.
+        /// </summary>
+        private object AutoBackup()
+        {
+            string dir = Path.Combine(Program.DataDir, "backups");
+            List<string> old = DailyBackups(dir, AutoPrefix);
+            string path = Path.Combine(dir, AutoPrefix + DateTime.Now.ToString("yyyyMMdd") + ".zip");
+            if (File.Exists(path) || !HasData(Program.DataDir)) return Obj("made", false);
+            if (old.Count > 0)
+            {
+                DateTime last = File.GetLastWriteTimeUtc(old[0]);
+                List<string> files = new List<string>();
+                CollectFiles(Program.DataDir, Program.DataDir, files);
+                bool changed = false;
+                foreach (string rel in files)
+                    if (File.GetLastWriteTimeUtc(Path.Combine(Program.DataDir, rel)) > last) { changed = true; break; }
+                if (!changed) return Obj("made", false);
+            }
+            int n;
+            try { n = WriteBackup(Program.DataDir, path); }
+            catch (IOException ex) { throw new UserException("The daily backup could not be written: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { throw new UserException("The daily backup could not be written: " + ex.Message); }
+            Thin(dir, AutoPrefix);
+            return Obj("made", true, "path", path, "files", n);
+        }
+
+        /// <summary>What can be restored from backups\: the daily backups and the copies made before a restore, newest first.</summary>
+        private object ListBackups()
+        {
+            string dir = Path.Combine(Program.DataDir, "backups");
+            List<FileInfo> files = new List<FileInfo>();
+            foreach (string f in DailyBackups(dir, AutoPrefix)) files.Add(new FileInfo(f));
+            if (Directory.Exists(dir)) foreach (string f in Directory.GetFiles(dir, "before-restore-*.zip")) files.Add(new FileInfo(f));
+            files.Sort(delegate(FileInfo a, FileInfo b) { return b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc); });
+            List<object> items = new List<object>();
+            foreach (FileInfo fi in files)
+                items.Add(Obj("name", fi.Name, "path", Path.Combine(dir, fi.Name), "daily", fi.Name.StartsWith(AutoPrefix), "size", fi.Length, "modified", fi.LastWriteTimeUtc.ToString("o")));
+            return items;
+        }
+
+        private static string SecondFolder()
+        {
+            try
+            {
+                string f = Path.Combine(Program.DataDir, FolderFile);
+                return File.Exists(f) ? File.ReadAllText(f, Encoding.UTF8).Trim() : "";
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>
+        /// The folder that gets a second copy of every daily backup (another drive, a folder that a cloud service keeps in
+        /// step). It is written down by the program and only after the user picked it in the dialog, so the page cannot
+        /// make JobMech write anywhere else.
+        /// </summary>
+        private object BackupFolder(Dictionary<string, object> p)
+        {
+            string action = S(p, "action");
+            string file = Path.Combine(Program.DataDir, FolderFile);
+            if (action == "clear") { if (File.Exists(file)) File.Delete(file); }
+            else if (action == "choose")
+            {
+                string chosen = S(p, "path");
+                bool test = Program.DevMode && Program.CustomDataDir && chosen.Length > 0 &&
+                    Path.GetFullPath(chosen).StartsWith(Path.Combine(Program.DataDir, "dev-out") + "\\", StringComparison.OrdinalIgnoreCase);
+                if (!test) chosen = FolderPicker.Show(form.Handle, S(p, "title", "Choose a folder"), SecondFolder());
+                if (string.IsNullOrEmpty(chosen)) return Obj("folder", SecondFolder(), "cancelled", true);
+                chosen = Path.GetFullPath(chosen).TrimEnd('\\');
+                if (!test && (chosen + "\\").StartsWith(Program.DataDir + "\\", StringComparison.OrdinalIgnoreCase))
+                    throw new UserException("That folder is part of the data folder. Choose one on another drive or in the cloud.");
+                AtomicWrite(file, new UTF8Encoding(false).GetBytes(chosen));
+            }
+            return Obj("folder", SecondFolder(), "cancelled", false);
+        }
+
+        /// <summary>
+        /// Copies the newest daily backup into the second folder. Runs on a worker thread, because a network drive that is
+        /// away can take half a minute to say so. The name carries the PC, so that two PCs can share one folder.
+        /// </summary>
+        public object CopyBackup()
+        {
+            string folder = SecondFolder();
+            if (folder.Length == 0) return Obj("folder", "", "copied", false, "problem", "");
+            List<string> own = DailyBackups(Path.Combine(Program.DataDir, "backups"), AutoPrefix);
+            if (own.Count == 0) return Obj("folder", folder, "copied", false, "problem", "");
+            StringBuilder pc = new StringBuilder();
+            foreach (char c in Environment.MachineName) pc.Append(char.IsLetterOrDigit(c) && c < 128 ? c : '-');
+            string prefix = "JobMech-" + pc + "-";
+            string dest = Path.Combine(folder, prefix + Path.GetFileNameWithoutExtension(own[0]).Substring(AutoPrefix.Length) + ".zip");
+            try
+            {
+                if (!Directory.Exists(folder)) return Obj("folder", folder, "copied", false, "problem", "The folder is not there at the moment.");
+                if (File.Exists(dest) && new FileInfo(dest).Length == new FileInfo(own[0]).Length) return Obj("folder", folder, "copied", false, "problem", "", "path", dest);
+                string tmp = dest + ".part";
+                File.Copy(own[0], tmp, true);
+                if (File.Exists(dest)) File.Delete(dest);
+                File.Move(tmp, dest);
+                Thin(folder, prefix);
+                return Obj("folder", folder, "copied", true, "problem", "", "path", dest);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("WARN", "The second copy of the backup could not be written: " + ex.Message);
+                return Obj("folder", folder, "copied", false, "problem", ex.Message);
+            }
+        }
+
         /// <summary>A backup file or another data folder may only be read after the user chose it in a dialog.</summary>
         private string RequireSource(string path)
         {
             if (string.IsNullOrWhiteSpace(path)) throw new UserException("Nothing was chosen.");
             string full = Path.GetFullPath(path).TrimEnd('\\');
+            // JobMech's own backups are picked from a list on the screen
+            if (string.Equals(Path.GetDirectoryName(full), Path.Combine(Program.DataDir, "backups"), StringComparison.OrdinalIgnoreCase) &&
+                full.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) return full;
             if (approvedSources.Contains(full) || approvedDirs.Contains(full)) return full;
             if (Program.DevMode && Program.CustomDataDir &&
                 full.StartsWith(Path.Combine(Program.DataDir, "dev-out") + "\\", StringComparison.OrdinalIgnoreCase)) return full;
@@ -859,6 +1014,36 @@ namespace JobMech
                     return "A secure connection to " + uri.Host + " could not be established.";
                 default:
                     return "Network error talking to " + uri.Host + ": " + wex.Message;
+            }
+        }
+
+        // ------------------------------------------------------------ starting with Windows
+
+        /// <summary>
+        /// Reads or changes the entry that starts JobMech, without a window, when the user signs in to Windows. "current"
+        /// tells whether it starts this copy: after an update to a new folder it still points at the old one.
+        /// </summary>
+        private object Autostart(Dictionary<string, object> p)
+        {
+            string name = Program.CustomDataDir ? "JobMech (" + Path.GetFileName(Program.DataDir) + ")" : "JobMech";
+            string command = "\"" + Application.ExecutablePath + "\" --background" + (Program.CustomDataDir ? " \"--data-dir=" + Program.DataDir + "\"" : "");
+            try
+            {
+                using (RegistryKey run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                {
+                    if (p.ContainsKey("on"))
+                    {
+                        if (B(p, "on", false)) run.SetValue(name, command);
+                        else run.DeleteValue(name, false);
+                    }
+                    string now = Convert.ToString(run.GetValue(name) ?? "");
+                    return Obj("on", now.Length > 0, "current", string.Equals(now, command, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("WARN", "The entry for starting with Windows could not be used: " + ex.Message);
+                throw new UserException("Windows did not allow changing which programs start with it.");
             }
         }
 

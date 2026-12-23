@@ -10,6 +10,7 @@ import { SOURCES, aboutSource } from '../radar/sources.js';
 import { boardFromUrl } from '../radar/companies.js';
 import { townNames } from '../radar/places.js';
 import { COUNTRIES, CODES, EDUCATION, countryOf } from '../radar/countries.js';
+import { GRADES, gradeLabel } from '../radar/grades.js';
 import { typesOf, LANGUAGES, LEVELS, typeLabel, normalizeProfile, applyProposal, parseLanguages, missing, saveKey, removeKey, keyInfo } from '../radar/profile.js';
 import { tr } from '../i18n.js';
 
@@ -43,8 +44,8 @@ export function chipsEditor(values, { placeholder = '', max = 30, label = '', ch
   return { el: h('div.col', box, input), input, get: () => { if (input.value.trim()) add(); return [...items]; } };
 }
 
-function typesEditor(values, country) {
-  const TYPES = typesOf(country);
+/** Buttons that can each be on or off, from a list of { id, label }. */
+function picksEditor(values, TYPES) {
   const on = new Set(values);
   const el = h('div.row.wrap');
   const draw = () => mount(el, TYPES.map((t) => h('button.pick' + (on.has(t.id) ? '.on' : ''), { type: 'button', 'aria-pressed': String(on.has(t.id)), onclick: () => { if (on.has(t.id)) on.delete(t.id); else on.add(t.id); draw(); } }, on.has(t.id) ? ic('check', 13) : null, t.label)));
@@ -153,7 +154,8 @@ function searchForm(p) {
   const land = countryOf(p.country);
   const titles = chipsEditor(p.titles, { placeholder: land.ui.titles, max: 6, label: tr('Jobs you want') });
   const also = chipsEditor(p.also, { placeholder: land.ui.also, max: 12, label: tr('Other names') });
-  const types = typesEditor(p.types, land.code);
+  const levels = picksEditor(p.levels, GRADES);
+  const types = picksEditor(p.types, typesOf(land.code));
   const where = whereEditor(p);
   const langs = languagesEditor(p.languages);
   const skills = chipsEditor(p.skills, { placeholder: tr('For example: Excel, wound care, forklift licence'), max: 30, label: tr('Skills') });
@@ -173,26 +175,28 @@ function searchForm(p) {
     section(tr('The job'), 'job',
       field(tr('Jobs you want'), titles.el, tr('Short job titles find the most. Enter adds one.')),
       field(tr('Other names for these jobs'), also.el, land.ui.alsoHint),
+      field(tr('Career level'), levels.el, tr('An ad that names another level is left out. Choose none to see all levels.')),
       field(tr('Kind of job'), types.el, tr('Choose none to see all kinds.'))),
     section(tr`Where ${land.in}`, 'where', where.el),
     section(tr('You'), 'you',
-      field(tr('Languages'), langs.el, tr('Ads that ask for more than you have are marked and rank lower.')),
+      field(tr('Languages'), langs.el, land.assumed ? tr('Ads that ask for more than you have go to the weaker matches. Portuguese only needs an entry if it is not your first language.') : tr('Ads that ask for more than you have go to the weaker matches.')),
       field(tr('Skills'), skills.el, tr('Tools, methods and licences an ad would name. Each one found in an ad raises its score.')),
       h('div.grid-2', field(tr('Years of experience in these jobs'), years), field(tr('Most hours per week'), hours)),
-      land.education ? field(tr('Education'), education, tr('Ads that insist on more are marked and rank lower.')) : null,
+      land.education ? field(tr('Education'), education, tr('Ads that insist on more go to the weaker matches.')) : null,
       land.visa ? switchEl(visa, (v) => { visa = v; }, tr('I need an employer who helps with a visa or work permit')) : null,
       land.education ? switchEl(pcd, (v) => { pcd = v; }, tr('Include jobs reserved for people with disabilities (PcD)')) : null),
     section(tr('Never show'), 'never',
       field(tr('Words in the job title'), words.el), field(tr('Employers'), companies.el),
       switchEl(agencies, (v) => { agencies = v; }, tr('Leave out staffing agencies'))),
     section(tr('Where to look'), 'sources', sources.el,
-      switchEl(auto, (v) => { auto = v; }, tr`Search by itself every ${engine.EVERY_HOURS} hours while JobMech is open`)));
+      h('div', switchEl(auto, (v) => { auto = v; }, tr`Search by itself every ${engine.EVERY_HOURS} hours while JobMech is open`),
+        h('div.small.muted.mt-4', tr('It can also search with the window closed and tell you about new jobs: Settings, Background and reminders.')))));
 
   const num = (i) => (i.value.trim() === '' ? null : Number(i.value));
   return {
     el,
     get: () => normalizeProfile({
-      ...p, on: true, auto, titles: titles.get(), also: also.get(), types: types.get(), ...where.get(), languages: langs.get(), skills: skills.get(), education: education.value, pcd,
+      ...p, on: true, auto, titles: titles.get(), also: also.get(), levels: levels.get(), types: types.get(), ...where.get(), languages: langs.get(), skills: skills.get(), education: education.value, pcd,
       years: num(years), maxHours: num(hours), needsVisa: visa, never: { words: words.get(), companies: companies.get(), agencies }, ...sources.get(),
     }),
   };
@@ -270,14 +274,15 @@ export async function setupView(root, shell) {
   function wishes() {
     const land = countryOf(p.country);
     const titles = chipsEditor(p.titles, { placeholder: land.ui.titles, max: 6, label: tr('Jobs you want') });
-    const types = typesEditor(p.types, land.code);
+    const levels = picksEditor(p.levels, GRADES);
+    const types = picksEditor(p.types, typesOf(land.code));
     const where = whereEditor(p);
     const note = h('textarea.textarea.selectable', { rows: 4, placeholder: land.ui.wishes });
     note.value = p.wishes;
     const status = h('div.small.muted.grow.ellipsis', { role: 'status' });
     const next = h('button.btn.btn-accent', tr('Continue'), ic('arrowRight', 16));
     const skip = h('button.btn.btn-ghost.hidden', tr('Continue without AI'));
-    const collect = () => { p = normalizeProfile({ ...p, titles: titles.get(), types: types.get(), ...where.get(), wishes: note.value }); };
+    const collect = () => { p = normalizeProfile({ ...p, titles: titles.get(), levels: levels.get(), types: types.get(), ...where.get(), wishes: note.value }); };
     skip.addEventListener('click', () => { if (busyCtrl) busyCtrl.abort(); collect(); go(2); });
     next.addEventListener('click', async () => {
       collect();
@@ -289,7 +294,7 @@ export async function setupView(root, shell) {
       busy(next, true, tr(' Reading your background'));
       skip.classList.remove('hidden');
       try {
-        const said = [p.titles.length ? 'Jobs: ' + p.titles.join(', ') : '', p.types.length ? 'Kind of job: ' + p.types.map((t) => typeLabel(t, land.code)).join(', ') : '',
+        const said = [p.titles.length ? 'Jobs: ' + p.titles.join(', ') : '', p.levels.length ? 'Career level: ' + p.levels.map(gradeLabel).join(', ') : '', p.types.length ? 'Kind of job: ' + p.types.map((t) => typeLabel(t, land.code)).join(', ') : '',
           p.places.length ? 'Place: ' + p.places.map((x) => x.name).join(', ') : '', p.anywhere ? `Anywhere in ${land.name}, I would move` : '', p.remote ? 'Remote jobs too' : '', p.wishes].filter(Boolean).join('\n');
         const o = await proposeSearch(said, { country: land.code, signal: ctrl.signal, onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; } });
         if (closed || ctrl.signal.aborted) return;
@@ -304,6 +309,7 @@ export async function setupView(root, shell) {
     frame(tr('What are you looking for?'), tr('Fill in what you know. Your AI engine completes the rest from your CV, and you check it next.'),
       h('div.card.card-pad.col.gap-16',
         field(tr('Jobs you want'), titles.el, tr('Leave this empty to get proposals from your CV.')),
+        field(tr('Career level'), levels.el, tr('An ad that names another level is left out. Choose none to see all levels.')),
         field(tr('Kind of job'), types.el, tr('Choose none to see all kinds.')),
         where.el,
         field(tr('Anything else that matters?'), note, land.visa ? tr('Your own words, in any language: languages, hours, visa, what you do not want.') : tr('Your own words, in any language: languages, hours, education, what you do not want.'))),

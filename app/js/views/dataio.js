@@ -1,11 +1,12 @@
 // Backing up the data folder and bringing data in: from a backup file, or from the data folder of
 // another JobMech copy (an older version, another PC, a JobMech 1 folder).
-import { state } from '../store.js';
-import { h, ic, modal, toast } from '../ui.js';
+import { state, saveSettings } from '../store.js';
+import { dailyBackup } from '../daily.js';
+import { h, ic, modal, toast, mount, switchEl } from '../ui.js';
 import { dialog, data, fs } from '../host.js';
-import { isoDate, flushPending } from '../util.js';
+import { isoDate, flushPending, relTime, shortDate } from '../util.js';
 import { stopSearch } from '../radar/engine.js';
-import { tr } from '../i18n.js';
+import { tr, locale } from '../i18n.js';
 
 /** Asks where to save, writes one .zip with everything except API keys. Returns the result or null. */
 export async function backupNow() {
@@ -51,6 +52,11 @@ export async function bringOver({ replacing = true } = {}) {
     if (r.cancelled) return false;
     path = r.path;
   }
+  return takeOver(path);
+}
+
+/** Replaces the data with what is in `path` and loads the page again. Returns false when that failed. */
+async function takeOver(path) {
   try {
     await stopSearch();                   // a search that ends later would write its results into the new data
     await flushPending();
@@ -61,6 +67,46 @@ export async function bringOver({ replacing = true } = {}) {
   }
   location.reload();
   return true;
+}
+
+/** The daily backup: the switch, when the last one was made, going back to one of them, and a second folder. */
+export function dailyPanel() {
+  const el = h('div.col.gap-12');
+  const guarded = (fn) => async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } catch (err) { toast(err.message || String(err), { type: 'bad' }); } finally { b.disabled = false; } };
+  const paint = async () => {
+    const [list, { folder }] = await Promise.all([data.backups(), data.backupFolder()]);
+    const daily = list.filter((b) => b.daily);
+    const on = state.settings.backup.daily;
+    mount(el,
+      h('div.row', h('div.grow', switchEl(on, async (v) => { state.settings.backup.daily = v; await saveSettings(); await paint(); }, tr('Make a backup every day by itself')),
+        h('div.small.muted.mt-4', daily.length ? tr`Last one: ${relTime(daily[0].modified)}. The last seven days are kept, and one of each month before.` : on ? tr('The first one is made shortly after the start.') : tr('Switched off: only "Back up now" makes a backup.'))),
+        list.length ? h('button.btn.btn-sm', { onclick: guarded(() => goBack(list)) }, ic('history', 14), tr('Go back to a day')) : null),
+      h('div.row', h('div.grow', h('div.small', folder ? tr('A copy of each goes to:') : tr('A backup on the same drive is lost with it. Choose a second folder, on another drive or in the cloud.')), folder ? h('div.mono.tiny.selectable.ellipsis', folder) : null),
+        folder ? h('button.btn.btn-sm.btn-ghost', { onclick: guarded(async () => { await data.backupFolder('clear'); await paint(); }) }, tr('Stop copying')) : null,
+        h('button.btn.btn-sm', { onclick: guarded(async () => {
+          const r = await data.backupFolder('choose', { title: tr('Choose the folder for the second copy') });
+          if (r.cancelled) return;
+          const done = on ? await dailyBackup() : null;
+          if (done && done.copy.problem) toast(tr`The copy could not be written: ${done.copy.problem}`, { type: 'bad' });
+          else if (done && done.copy.path) toast(tr('The second copy is in place.'));
+          await paint();
+        }) }, ic('folder', 14), folder ? tr('Change') : tr('Choose a folder'))));
+  };
+  paint().catch((e) => mount(el, h('div.small.muted', e.message)));
+  return el;
+}
+
+async function goBack(list) {
+  let chosen = list[0].path;
+  const when = (b) => { const d = new Date(b.modified); return `${d.toLocaleDateString(locale(), { weekday: 'short' })} ${shortDate(b.modified)}, ${d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}`; };
+  const rows = h('div.col.gap-8', { style: { maxHeight: '300px', overflowY: 'auto', padding: '2px' } }, list.map((b, i) => {
+    const input = h('input', { type: 'radio', name: 'backup', onchange: () => { chosen = b.path; } });
+    input.checked = i === 0;
+    return h('label.check', input, h('span', when(b)), h('span.small.muted', `${b.daily ? tr('daily backup') : tr('before a restore')} · ${Math.max(1, Math.round(b.size / 1024)).toLocaleString(locale())} KB`));
+  }));
+  const ok = await modal({ title: tr('Go back to a day'), body: h('div.col.gap-12', h('p.soft', { style: { lineHeight: '1.55' } }, tr('Your profile, memory, applications and settings become what they were then. A copy of the current state is saved first.')), rows),
+    actions: [{ label: tr('Cancel'), value: false }, { label: tr('Go back'), value: true, primary: true }] });
+  if (ok) await takeOver(chosen);
 }
 
 /** One sentence saying where the data lives and what that means. */

@@ -52,6 +52,7 @@ export function unglue(text) {
     .replace(/(Responsabilidades e atribuições|Requisitos e qualificações|Informações adicionais|Descrição da vaga|Etapas do processo)/g, '\n\n$1\n')
     .replace(/([\p{Ll}\d)%][.;:!?])(?=\p{Lu}(?!et\b|ET\b|[sS]\b))/gu, '$1\n')
     .replace(/([;.:])\s*[-–•·]\s*(?=\p{Lu})/gu, '$1\n- ')
+    .replace(/(?<=\S)\s*(?=(?![©®™])\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f\u200d]*\s*\p{Lu})/gu, '\n')          // "✅" and the like as bullets
     .replace(/\)(?=\p{Lu}\p{Ll})/gu, ')\n')
     .replace(/[\p{L}\d]+/gu, (w) => (CAMEL.has(w.toLowerCase()) ? w : w.replace(/(\p{Ll})(?=\p{Lu}\p{Ll})/gu, '$1\n'))));
 }
@@ -75,7 +76,7 @@ export function withoutWishes(text) {
 /** Sentences and list items of an advert. */
 export function sentences(text) {
   // a full stop after an abbreviation does not end the sentence: it is hidden while the text is cut
-  return String(text || '').replace(ABBR, (m) => m.slice(0, -1) + '\u2024').split(/\n+|[•▪●]|(?<=[^\s.\d][^\s.][.!?;])\s+(?=[\p{Lu}\d"„(])/u).map((s) => s.replace(/\u2024/g, '.').replace(/^[\s*#>–-]+/, '').trim()).filter(Boolean);
+  return String(text || '').replace(ABBR, (m) => m.slice(0, -1) + '\u2024').split(/\n+|[•▪●]|(?<=[^\s.\d][^\s.][.!?;])\s+(?=[\p{Lu}\d"„(])/u).map((s) => s.replace(/\u2024/g, '.').replace(/^[\s*#>–\p{Extended_Pictographic}\ufe0f\u200d-]+/u, '').trim()).filter(Boolean);
 }
 
 /** A literal piece of the advert around [from, to), short enough for a card. "…" marks where it was cut. */

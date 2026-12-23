@@ -9,7 +9,8 @@
 #      export, memory, the tracker, settings, the native bridge and the network path.
 #   3. It is started again on a copy of tests\fixtures\v1 to check the JobMech 1 -> 2 migration.
 #   4. Things go wrong on purpose: the window is closed in the middle of typing, the key file is damaged, a restore is
-#      blocked halfway, the browser process behind the window is killed.
+#      blocked halfway, the browser process behind the window is killed. The window is also closed while JobMech is
+#      to keep running next to the clock.
 # Your own data folder is never touched and nothing is sent to the internet: the AI is either the
 # built-in offline test engine or tests\fake-ai.ps1, a stand-in provider on 127.0.0.1.
 param(
@@ -57,8 +58,8 @@ function Run-Suite([string]$file, [string[]]$size = @()) {
     Write-Host "    FAIL  $($f.name)  $info" -ForegroundColor Red
   }
 }
-function Start-App([string]$dataDir) {
-  $p = Start-Process "$work\stage\JobMech\JobMech.exe" -ArgumentList "`"--data-dir=$dataDir`"", "--debug-port=$Port" -PassThru
+function Start-App([string]$dataDir, [string[]]$more = @()) {
+  $p = Start-Process "$work\stage\JobMech\JobMech.exe" -ArgumentList (@("`"--data-dir=$dataDir`"", "--debug-port=$Port") + $more) -PassThru
   $state = Cdp-Wait "(async()=>{for(let i=0;i<300&&!window.__jobmechReady&&!document.querySelector('.onb');i++)await new Promise(r=>setTimeout(r,100));return String(window.__jobmechReady||(document.querySelector('.onb')?'first-run':'timeout'))})()"
   if ($state -ne 'true' -and $state -ne 'first-run') { throw "JobMech did not start: $state" }
   return $p
@@ -225,6 +226,24 @@ try {
     Start-Sleep -Seconds 2
     $state = Cdp-Wait "(async()=>{for(let i=0;i<200&&!window.__jobmechReady;i++)await new Promise(r=>setTimeout(r,100));const s=await import('/js/store.js');return window.__jobmechReady+'|'+s.state.profile.fullName})()"
     Check 'when the browser process ends, the window comes back with everything in it' ($state -eq 'true|Lena Brandt' -and -not $app.HasExited) $state
+
+    # the window is closed, but JobMech was told to keep running next to the clock
+    Add-Type -Namespace JobMechTest -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+    function Has-Window { $app.Refresh(); return $app.MainWindowHandle -ne [IntPtr]::Zero }
+    function Wait-Window([bool]$wanted) { for ($i = 0; $i -lt 40 -and (Has-Window) -ne $wanted; $i++) { Start-Sleep -Milliseconds 200 }; return (Has-Window) -eq $wanted }
+    $goOn = "(async()=>{const h=await import('/js/host.js'),s=await import('/js/store.js');Object.assign(s.state.settings.background,{on:ON,told:true});await s.saveSettings();await h.app.background(ON);return 'ok'})()"
+    Cdp $goOn.Replace('ON', 'true') | Out-Null
+    Check 'the window is there before it is closed' (Wait-Window $true)
+    [void][JobMechTest.User]::PostMessage($app.MainWindowHandle, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero)      # what the X in the corner sends
+    Check 'when JobMech is to keep running, closing the window only hides it' ((Wait-Window $false) -and -not $app.HasExited)
+    Check 'and the page goes on without a window' ((Cdp "import('/js/store.js').then(s=>s.state.profile.fullName)") -eq 'Lena Brandt')
+    $second = Start-Process "$work\stage\JobMech\JobMech.exe" -ArgumentList "`"--data-dir=$data`"" -PassThru
+    Check 'starting JobMech again brings the window back' ($second.WaitForExit(8000) -and (Wait-Window $true) -and -not $app.HasExited)
+    Check 'Quit ends it all the same' (Stop-App $app)
+    $app = Start-App $data @('--background')
+    Check 'started with Windows, it runs without a window' (-not (Has-Window) -and -not $app.HasExited)
+    Cdp $goOn.Replace('ON', 'false') | Out-Null
+    Check 'switched off, it never stays without a window and without an icon' (Wait-Window $true)
 
     # closing while the AI writes
     Cdp "(async()=>{const s=await import('/js/store.js'),h=await import('/js/host.js');s.state.writing=true;h.call('app.quit');return 'ok'})()" | Out-Null
