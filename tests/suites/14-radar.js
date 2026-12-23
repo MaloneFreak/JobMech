@@ -286,6 +286,33 @@ T.run('14-radar', async () => {
   await menuClick('Delete the Radar');
   await dialogClick('Delete');
   ok('everything can be deleted again', await waitFor(() => /Find jobs with the Radar/.test(view())) && !(await host.store.exists('radar.json')) && !(await host.store.exists('radar-jobs.json')) && !(await host.secrets.info('radar-adzuna')).exists && !(await host.secrets.info('radar-jsearch')).exists);
+
+  // ---- a new search, filled in on the page that asks what the user wants
+  btn('Continue').click();
+  await waitFor(() => btn('Fill in the search'));
+  eq('the town is there from the start', $('[aria-label="Place"]').value, 'Hamburg');
+  requests.length = 0;
+  btn('Fill in the search').click();
+  ok('the fields of a new search are filled in on the spot', await waitFor(() => /Filled in\. Check it/.test(cardOf().textContent)) && /What are you looking for/.test(view()), view().slice(0, 300));
+  const wanted = () => [$$('#view .gapchip').map((c) => c.textContent), $$('#view .pick.on').map((c) => c.textContent)];
+  eq('jobs, levels and kinds stand in their fields', wanted(), [['Controlling', 'Financial analyst'], ['Entry level (junior, assistant)', 'Experienced (mid-level)', 'Working student']]);
+  btn('Undo', cardOf()).click();
+  eq('and can be taken back', wanted(), [[], []]);
+  btn('Fill in the search').click();
+  await waitFor(() => btn('Undo'));
+  btn('Continue').click();
+  ok('going on needs no second request', await waitFor(() => /Is this right/.test(view())) && requests.length === 2 && chips('you').includes('DATEV') && /Skills: Excel/.test(cardOf().textContent), [requests.length, cardOf().textContent]);
+  btn('Back').click();
+  const more = await waitFor(() => $('[aria-label="Jobs you want"]'));
+  btn('Continue').click();
+  ok('nor does going back and on again', await waitFor(() => /Is this right/.test(view())) && requests.length === 2 && !!more, requests.length);
+  btn('Back').click();
+  const box = await waitFor(() => $('[aria-label="Jobs you want"]'));
+  type(box, 'Buchhaltung');
+  btn('Continue').click();
+  ok('another job does, because its other names are missing', await waitFor(() => /Is this right/.test(view())) && requests.length === 3 && /Jobs: Controlling, Financial analyst, Buchhaltung/.test(requests[2].user), requests.length);
+  await main.navigate('memory');
+  eq('nothing of it was saved', radar.profile.on, false);
   boards.BOARDS.de.splice(0, boards.BOARDS.de.length, ...realBoards);
   eq('nothing complained that should not have', $$('.toast.bad').map((t) => t.textContent).filter((t) => !/Atlantis|The line is dead/.test(t)), []);
 });

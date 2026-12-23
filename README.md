@@ -70,7 +70,7 @@ The set-up takes three steps: your CV, what you are looking for, and a check of 
 Your AI engine proposes other names for the same job, skills and languages; you correct them. Without an
 AI engine you fill in the same form by hand. It works for any profession.
 
-*Edit search* can fill in the search at any time. With one AI request JobMech reads your CV, the confirmed facts and
+A button in the set-up and under *Edit search* fills in the search for you. With one AI request JobMech reads your CV, the confirmed facts and
 known gaps in the memory, your personal details, and the titles of the jobs you applied for or saved. It either adds
 what is missing or proposes jobs, levels, skills and experience anew. You see what came in, what went out and why,
 can take it back, and nothing changes until you save. Skills are written the way ads in that country write them, so a
