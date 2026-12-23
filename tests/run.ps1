@@ -231,8 +231,8 @@ try {
     Add-Type -Namespace JobMechTest -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
     function Has-Window { $app.Refresh(); return $app.MainWindowHandle -ne [IntPtr]::Zero }
     function Wait-Window([bool]$wanted) { for ($i = 0; $i -lt 40 -and (Has-Window) -ne $wanted; $i++) { Start-Sleep -Milliseconds 200 }; return (Has-Window) -eq $wanted }
-    $keep = "(async()=>{const h=await import('/js/host.js'),s=await import('/js/store.js');Object.assign(s.state.settings.background,{on:ON,told:true});await s.saveSettings();await h.app.background(ON);return 'ok'})()"
-    Cdp $keep.Replace('ON', 'true') | Out-Null
+    $goOn = "(async()=>{const h=await import('/js/host.js'),s=await import('/js/store.js');Object.assign(s.state.settings.background,{on:ON,told:true});await s.saveSettings();await h.app.background(ON);return 'ok'})()"
+    Cdp $goOn.Replace('ON', 'true') | Out-Null
     Check 'the window is there before it is closed' (Wait-Window $true)
     [void][JobMechTest.User]::PostMessage($app.MainWindowHandle, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero)      # what the X in the corner sends
     Check 'when JobMech is to keep running, closing the window only hides it' ((Wait-Window $false) -and -not $app.HasExited)
@@ -242,7 +242,7 @@ try {
     Check 'Quit ends it all the same' (Stop-App $app)
     $app = Start-App $data @('--background')
     Check 'started with Windows, it runs without a window' (-not (Has-Window) -and -not $app.HasExited)
-    Cdp $keep.Replace('ON', 'false') | Out-Null
+    Cdp $goOn.Replace('ON', 'false') | Out-Null
     Check 'switched off, it never stays without a window and without an icon' (Wait-Window $true)
 
     # closing while the AI writes
