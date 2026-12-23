@@ -193,7 +193,7 @@ async function paceIfNeeded(cfg, o) {
   }
   if (waitMs > 200 && waitMs <= 62000) {
     await sleepAbortable(waitMs, o.signal, (sec) => {
-      if (o.onStatus) o.onStatus(`${cfg.p.name} token limit cooling down. Continuing in ${sec} s`);
+      if (o.onStatus) o.onStatus(tr`${cfg.p.name} needs a short pause to stay within its token limit. Continuing in ${sec} s`);
     });
   }
 }
@@ -201,7 +201,7 @@ async function paceIfNeeded(cfg, o) {
 // ---------------------------------------------------------------------------------- request & stream parsing
 
 const supportsEffort = (m) => /^claude-(fable-5|mythos-5|opus-5|opus-4-[5-8]|sonnet-5|sonnet-4-6|haiku-5)/.test(m);
-const supportsFallbacks = (m) => /^claude-(fable-5-[12]|opus-5|sonnet-5-5)/.test(m);
+const supportsFallbacks = (m) => /^claude-(fable-5-[12]|opus-5|sonnet-5-[56])/.test(m);
 
 function buildRequest(cfg, o, lean) {
   const { p, id, model, base } = cfg;
@@ -322,6 +322,10 @@ function bodyText(kind, raw) {
   } catch { return ''; }
 }
 
+// What the host says when a connection fails on the way. "Nothing is answering" is not among them: a local AI app that
+// is not running will not be there two seconds later either.
+const BROKEN = /^(Could not reach|Could not connect|The connection to|Network error)/;
+
 /**
  * chat({ system, user, json, temperature, effort, expectedOut, task, signal, onDelta, onStatus }) -> { text, model, truncated }
  * onDelta(fullTextSoFar) is throttled; onStatus(message) reports waits and retries.
@@ -351,6 +355,13 @@ export async function chat(o) {
 
   let lean = false;
   let waits = 0;
+  let breaks = 0;
+  const again = async (wait, text) => {
+    const say = (sec) => { if (o.onStatus) o.onStatus(text(sec)); };
+    say(Math.max(1, Math.round(wait)));
+    await sleepAbortable(wait * 1000, o.signal, wait >= 2 ? say : null);
+  };
+  const busy = (wait) => again(wait, (sec) => tr`${cfg.p.name} is busy. Trying again in ${sec} s`);
   for (let attempt = 0; attempt < 6; attempt++) {
     const req = buildRequest(cfg, Object.assign({}, o, { hasKey }), lean);
     let text = '';
@@ -368,8 +379,17 @@ export async function chat(o) {
     // The raw stream is kept as well: a server that ignores "stream" sends one plain JSON document,
     // which the event parser skips and bodyText() below reads instead.
     let raw = '';
-    const r = await http({ url: req.url, method: 'POST', headers: req.headers, body: req.body, secret: req.secret, stream: true, timeoutMs: 420000, signal: o.signal },
-      (chunk) => { if (raw.length < 4000000) raw += chunk; parse(chunk); });
+    let r;
+    try {
+      r = await http({ url: req.url, method: 'POST', headers: req.headers, body: req.body, secret: req.secret, stream: true, timeoutMs: 420000, signal: o.signal },
+        (chunk) => { if (raw.length < 4000000) raw += chunk; parse(chunk); });
+    } catch (e) {
+      // Wi-Fi that drops for a moment must not cost the user a half-finished application
+      if (!BROKEN.test(e.raw || '') || breaks >= 2) throw e;
+      breaks++;
+      await again(breaks === 1 ? 2 : 6, (sec) => tr`The connection to ${cfg.p.name} broke. Trying again in ${sec} s`);
+      continue;
+    }
     parse('\n');
 
     recordRateHeaders(cfg, r.headers);
@@ -386,11 +406,7 @@ export async function chat(o) {
       if ((r.status === 429 || r.status >= 500) && waits < 3) {
         waits++;
         const hint = info.retryAfterSec || info.bodyWaitSec || (r.status === 429 ? info.resetTokensSec : 0);
-        const wait = Math.min(65, Math.max(0, hint)) || (waits === 1 ? 5 : waits === 2 ? 14 : 25);
-        if (o.onStatus) o.onStatus(`${cfg.p.name} is busy. Trying again in ${Math.max(1, Math.round(wait))} s`);
-        await sleepAbortable(wait * 1000, o.signal, wait >= 3
-          ? (sec) => { if (o.onStatus) o.onStatus(`${cfg.p.name} is busy. Trying again in ${sec} s`); }
-          : null);
+        await busy(Math.min(65, Math.max(0, hint)) || (waits === 1 ? 5 : waits === 2 ? 14 : 25));
         continue;
       }
       const kind = r.status === 401 || r.status === 403 ? 'auth' : r.status === 429 ? 'rate' : 'error';
@@ -406,9 +422,7 @@ export async function chat(o) {
       }
       if (/rate|limit|overload|busy|capacity/i.test(sink.error) && waits < 3) {
         waits++;
-        const wait = Math.min(65, Math.max(0, info.bodyWaitSec)) || 8;
-        if (o.onStatus) o.onStatus(`${cfg.p.name} is busy. Trying again in ${Math.max(1, Math.round(wait))} s`);
-        await sleepAbortable(wait * 1000, o.signal);
+        await busy(Math.min(65, Math.max(0, info.bodyWaitSec)) || 8);
         continue;
       }
       throw new AiError(`${cfg.p.name}: ${sink.error}`);

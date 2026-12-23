@@ -14,6 +14,7 @@ import { tr, locale } from '../i18n.js';
 const { radar } = engine;
 const PAGE = 40;
 /** plural(3, '{0} new match', '{0} new matches'): both forms are texts of their own, because not every language adds an s. */
+const nameOf = (id) => (SOURCES[id] ? SOURCES[id].name : id);
 const plural = (n, one, many) => tr(n === 1 ? one : many, n.toLocaleString(locale()));
 
 export async function mount$(root, params, shell) {
@@ -75,7 +76,7 @@ export async function mount$(root, params, shell) {
 
   // ------------------------------------------------------------------ one advert
   const mark = { good: ['check', 'met'], warn: ['alert', 'partial'], bad: ['x', 'missing'] };
-  const linkBtn = (source, url) => h('button.linklike', { onclick: () => hostApp.openExternal(url) }, SOURCES[source].name);
+  const linkBtn = (source, url) => h('button.linklike', { onclick: () => hostApp.openExternal(url) }, nameOf(source));
 
   function card(j) {
     const v = j.verdict;
@@ -118,7 +119,7 @@ export async function mount$(root, params, shell) {
           h('div.grow'),
           j.source === 'adzuna'
             ? h('button.adzuna', { onclick: () => hostApp.openExternal(land.adzuna), title: tr`Open ${land.adzuna.replace('https://www.', '')}` }, tr('Jobs by Adzuna'))
-            : h('span.tiny.muted', tr('From '), j.url ? linkBtn(j.source, j.url) : SOURCES[j.source].name),
+            : h('span.tiny.muted', tr('From '), j.url ? linkBtn(j.source, j.url) : nameOf(j.source)),
           (j.more || []).filter((m) => m.url).slice(0, 2).map((m) => h('span.tiny.muted', tr('also on '), linkBtn(m.source, m.url))),
           more)));
   }
@@ -137,8 +138,9 @@ export async function mount$(root, params, shell) {
     const r = p.run.report;
     const lines = [];
     if (r) {
-      const failed = r.sources.filter((s) => s.error);
-      const okCount = r.sources.length - failed.length;
+      const known = r.sources.filter((s) => SOURCES[s.id]);          // a source of another version of JobMech has no name here
+      const failed = known.filter((s) => s.error);
+      const okCount = known.length - failed.length;
       lines.push(h('div.row',
         ic(failed.length ? 'alert' : 'check', 16),
         h('div.grow.small', tr`Last search ${relTime(r.at)}: ${plural(okCount, '{0} source answered', '{0} sources answered')}, ${plural(r.added, '{0} new match', '{0} new matches')}.`,
@@ -147,7 +149,7 @@ export async function mount$(root, params, shell) {
       if (ui.report) {
         const left = engine.leftText(r.left);
         lines.push(h('table.table.small.mt-8', h('thead', h('tr', [tr('Source'), tr('Ads read'), tr('New matches'), ''].map((t) => h('th', t)))),
-          h('tbody', r.sources.map((s) => h('tr.still', h('td', SOURCES[s.id].name), h('td', String(s.found)), h('td', String(s.kept)), h('td.muted', s.error || s.note || ''))))));
+          h('tbody', known.map((s) => h('tr.still', h('td', SOURCES[s.id].name), h('td', String(s.found)), h('td', String(s.kept)), h('td.muted', s.error || s.note || ''))))));
         lines.push(h('div.small.soft.mt-8', left.length ? tr`Left out: ${left.join(', ')}.` : tr('Nothing was left out.'),
           r.unread ? ' ' + plural(r.unread, '{0} more ad waits for the next search.', '{0} more ads wait for the next search.') : ''));
       }

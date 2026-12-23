@@ -62,6 +62,10 @@ while ($true) {
     $model = ''
     if ($body -match '"model"\s*:\s*"([^"]+)"') { $model = $Matches[1] }
 
+    # ---- another address, and what arrives there
+    if ($path.StartsWith('/redirect/')) { Send-Json $stream 302 '' ('Location: ' + [Uri]::UnescapeDataString($path.Substring(10)) + "`r`n"); continue }
+    if ($path -eq '/echo') { Send-Json $stream 200 (ConvertTo-Json @{ headers = $headers } -Compress); continue }
+
     if ($path -eq '/shutdown') { Send-Json $stream 200 '{"bye":true}'; break }
 
     # ---- GitHub "latest release", for the new-version check
@@ -128,6 +132,7 @@ while ($true) {
       if (-not $seen.ContainsKey($model)) { $seen[$model] = 0 }
       $seen[$model]++
       $answer = '{"ok":true,"model":"' + $model + '","auth":"' + (Escape-Json $auth) + '","call":' + $seen[$model] + '}'
+      if ($model -eq 'fake-drop' -and $seen[$model] -eq 1) { continue }      # hangs up without a word
       if ($model -eq 'fake-401') { Send-Json $stream 401 '{"error":{"message":"Invalid key"}}'; continue }
       if ($model -eq 'fake-404') { Send-Json $stream 404 '{"error":{"message":"No such model"}}'; continue }
       if ($model -eq 'fake-413') { Send-Json $stream 413 '{"error":{"message":"Request too large for model fake-413 on tokens per minute (TPM): Limit 8000, Requested 9400."}}'; continue }

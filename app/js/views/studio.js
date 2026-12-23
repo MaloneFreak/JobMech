@@ -1,6 +1,6 @@
 // The studio: paged preview of both documents, inline editing, review, AI refinements, design and export.
 import { state, getApp, saveApp, removeApp, STATUSES, statusOf, memoryForAi, activeSample } from '../store.js';
-import { h, ic, mount, clear, toast, menu, confirmDialog, segmented, switchEl, field, busy } from '../ui.js';
+import { h, ic, mount, clear, toast, menu, confirmDialog, segmented, switchEl, field, busy, pressable } from '../ui.js';
 import { renderDoc, markFlags, LAYOUT_SCALE } from '../docs/render.js';
 import { assess, sourcesFor, sanitize } from '../humanizer.js';
 import { country, family, COUNTRIES, PHOTO_TEXT, paper } from '../countries.js';
@@ -19,22 +19,64 @@ const SS = devicePixelRatio >= 1.5 ? 1 : 2;      // supersampling of the preview
 
 export async function mount$(root, params, shell) {
   const app = await getApp(params.id);
-  if (!app) { shell.navigate('applications'); return null; }
+  if (!app) { toast(tr('This application could not be opened: its file is missing or damaged.'), { type: 'bad' }); shell.navigate('applications'); return null; }
   if (!app.cv || !app.letter) { shell.navigate('compose', { id: app.id }); return null; }
   app.design = Object.assign({ palette: 'navy', font: 'calibri', density: 'normal', photo: false, signature: true }, app.design || {});
 
-  const ui = { mode: 'cv', zoom: 'fit', tab: params.tab || 'review', quality: null, layout: {}, working: false };
-  const persist = debounce(() => saveApp(app).catch((e) => toast(e.message, { type: 'bad' })), 450);
+  // target: the document that "Refine" changes while both are on screen; instruction: what was typed there so far;
+  // working: the AbortController of the AI work that is running
+  const ui = { mode: 'cv', target: 'cv', zoom: 'fit', tab: params.tab || 'review', quality: null, layout: {}, instruction: '', working: null };
+  let left = false;
+  let deleted = false;
+  const save = () => (deleted ? Promise.resolve() : saveApp(app).catch((e) => { toast(e.message, { type: 'bad' }); }));
+  const persist = debounce(save, 450);
 
   // ------------------------------------------------------------------ frame
   const bar = h('div.studio-bar');
   const deskInner = h('div.desk-inner');
   const desk = h('div.desk', deskInner);
   const tabsEl = h('div.tabs');
+  const workEl = h('div.workbar.hidden', { role: 'status' });
   const body = h('div.insp-body');
-  const inspector = h('div.inspector', tabsEl, body);
+  const inspector = h('div.inspector', tabsEl, workEl, body);
   const frame = h('div.studio', desk, inspector);
   mount(root, bar, frame);
+
+  // ------------------------------------------------------------------ work for the AI
+  const free = () => {
+    if (ui.working) toast(tr('The AI is still busy with the last request. Wait for it or cancel it first.'), { type: 'info' });
+    return !ui.working;
+  };
+
+  /**
+   * One thing at a time, because every answer changes the same documents. Progress and Cancel show on every tab, and
+   * leaving the screen cancels: the application may be changed elsewhere from then on.
+   */
+  async function work(label, fn) {
+    if (!free()) return;
+    const ctrl = new AbortController();
+    ui.working = ctrl;
+    try {
+      const ready = await readiness();
+      if (!ready.ok) { toast(ready.reason, { type: 'bad', action: { label: tr('Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
+      if (left) return;
+      const status = h('span.grow.ellipsis', label);
+      mount(workEl, h('span.spinner'), status, h('button.btn.btn-sm', { onclick: () => ctrl.abort() }, tr('Cancel')));
+      workEl.classList.remove('hidden');
+      renderInspector();
+      await fn({
+        signal: ctrl.signal,
+        onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; },
+        onDelta: (t) => { status.textContent = `${label} · ` + tr`${Math.round(t.length / 6)} words`; },
+      });
+    } catch (e) {
+      if (!left && !(e && e.name === 'AbortError')) toast((e && e.message) || String(e), { type: 'bad' });
+    } finally {
+      ui.working = null;
+      workEl.classList.add('hidden');
+      if (!left) renderInspector();
+    }
+  }
 
   // ------------------------------------------------------------------ preview
   const sheetW = () => paper(app.country).w * MM;
@@ -160,7 +202,7 @@ export async function mount$(root, params, shell) {
     if (!el && flag.altPath) el = deskInner.querySelector(`[data-edit="${flag.altPath}"]`);
     if (!el) {
       const want = flag.path && flag.path.startsWith('letter') ? 'letter' : 'cv';
-      if (ui.mode !== want && ui.mode !== 'both') { ui.mode = want; renderBar(); refresh({ keepScroll: false }); return reveal(flag); }
+      if (ui.mode !== want && ui.mode !== 'both') { ui.mode = ui.target = want; renderBar(); refresh({ keepScroll: false }); return reveal(flag); }
       return;
     }
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -206,7 +248,7 @@ export async function mount$(root, params, shell) {
         h('div.a', app.title || tr('Application')),
         h('div.b', h('span.ellipsis', app.company || ''), h('span.code-badge', ct.code === 'XX' ? 'INT' : ct.code), h('span', app.language === 'other' ? app.languageName : tr(langName(app.language))))),
       statusBtn,
-      segmented([{ value: 'cv', label: tr('CV') }, { value: 'letter', label: tr('Letter') }, { value: 'both', label: tr('Both'), icon: 'columns' }], ui.mode, (v) => { ui.mode = v; refresh({ keepScroll: false }); }),
+      segmented([{ value: 'cv', label: tr('CV') }, { value: 'letter', label: tr('Letter') }, { value: 'both', label: tr('Both'), icon: 'columns' }], ui.mode, (v) => { ui.mode = v; if (v !== 'both') ui.target = v; refresh({ keepScroll: false }); }),
       h('div.seg',
         h('button', { title: tr('Zoom out'), onclick: () => { ui.zoom = Math.max(0.3, (ui.z || 1) - 0.1); applyZoom(); } }, ic('zoomOut', 14)),
         h('button' + (ui.zoom === 'fit' ? '.on' : ''), { title: tr('Fit width'), onclick: () => { ui.zoom = 'fit'; applyZoom(); renderBar(); } }, tr('Fit')),
@@ -217,7 +259,7 @@ export async function mount$(root, params, shell) {
   function setStatus(id) {
     app.status = id;
     if (id === 'applied' && !app.appliedAt) app.appliedAt = isoDate();
-    saveApp(app);
+    save();
     renderBar();
     renderInspector();
     if (id === 'interview' && !app.interview) {
@@ -241,6 +283,7 @@ export async function mount$(root, params, shell) {
   }
 
   async function regenerate() {
+    if (!free()) return;
     const ready = await readiness();
     if (!ready.ok) { toast(ready.reason + tr(' Open Settings.'), { type: 'bad', action: { label: tr('Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
     const ok = await confirmDialog(tr('Write both documents again?'), tr('The AI will write a new CV and cover letter from your memory and answers. Your manual edits to the current version will be replaced. The current version stays in History.'), { ok: tr('Write again') });
@@ -251,7 +294,10 @@ export async function mount$(root, params, shell) {
   async function del() {
     const ok = await confirmDialog(tr('Delete this application?'), tr`"${app.title}" and its documents will be removed from JobMech. Files you already saved elsewhere stay where they are.`, { ok: tr('Delete'), danger: true });
     if (!ok) return;
-    await removeApp(app.id);
+    deleted = true;                                  // nothing that still waits to be saved may bring it back
+    persist.cancel();
+    if (ui.working) ui.working.abort();
+    try { await removeApp(app.id); } catch (e) { deleted = false; toast(e.message, { type: 'bad' }); return; }
     shell.navigate('applications');
   }
 
@@ -272,36 +318,24 @@ export async function mount$(root, params, shell) {
   // Once there is an interview: the questions to expect, each with the candidate's own material to answer it.
   function interviewTab() {
     const prep = app.interview;
-    const chosen = prep ? prep.language : app.language;
+    const chosen = ui.prepLanguage || (prep ? prep.language : app.language);
     const langSel = h('select.select.select-sm', [...LANGS.map((l) => h('option', { value: l.code, selected: l.code === chosen }, tr(l.name))),
       app.language === 'other' ? h('option', { value: 'other', selected: chosen === 'other' }, app.languageName || tr('Other')) : null]);
-    const status = h('div.tiny.muted', { style: { minHeight: '16px' } });
-    const go = h('button.btn' + (prep ? '' : '.btn-primary'), ic(prep ? 'refresh' : 'sparkles', 15), prep ? tr('Prepare again') : tr('Prepare me for the interview'));
-    go.addEventListener('click', async () => {
-      const ready = await readiness();
-      if (!ready.ok) { toast(ready.reason, { type: 'bad' }); return; }
-      busy(go, true, tr(' Preparing'));
-      try {
-        await prepareInterview(app, langSel.value, {
-          onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; },
-          onDelta: (t) => { status.textContent = tr`Writing · ${Math.round(t.length / 6)} words`; },
-        });
-        await saveApp(app);
-        toast(tr('Your interview preparation is ready.'));
-        renderInspector();
-      } catch (e) {
-        toast(e.message || String(e), { type: 'bad' });
-        busy(go, false);
-        status.textContent = '';
-      }
-    });
+    langSel.addEventListener('change', () => { ui.prepLanguage = langSel.value; });
+    const go = h('button.btn' + (prep ? '' : '.btn-primary'), { disabled: !!ui.working }, ic(prep ? 'refresh' : 'sparkles', 15), prep ? tr('Prepare again') : tr('Prepare me for the interview'));
+    go.addEventListener('click', () => work(tr('Preparing the interview'), async (hooks) => {
+      await prepareInterview(app, langSel.value, hooks);
+      if (left) return;                                 // an answer in the very moment the screen was left
+      await saveApp(app);
+      toast(tr('Your interview preparation is ready.'));
+    }));
 
     if (!prep) {
       body.appendChild(h('div.col.gap-12',
         h('div.h3', tr('Invited to an interview?')),
         h('div.small.soft', { style: { lineHeight: '1.5' } }, tr('JobMech predicts the questions this employer is likely to ask and shows which of your real experiences answer each one. Where your material has no answer yet, it says so, so you can think it through beforehand. Nothing is invented.')),
         field(tr('Language of the preparation'), langSel, tr('Usually the language the interview will be held in.')),
-        h('div.row', go, status)));
+        h('div.row', go)));
       return;
     }
 
@@ -323,7 +357,7 @@ export async function mount$(root, params, shell) {
     if (prep.watch.length) body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Keep in mind')), h('div.prep-q', notes(prep.watch))));
     body.appendChild(h('div.col.gap-8',
       h('div.tiny.muted', tr('The notes come from your own material. They are prompts to speak from, not answers to learn by heart.')),
-      h('div.row', h('div', { style: { width: '150px' } }, langSel), go), status));
+      h('div.row', h('div', { style: { width: '150px' } }, langSel), go)));
   }
 
   function reviewTab(q) {
@@ -336,7 +370,7 @@ export async function mount$(root, params, shell) {
 
     if (q.flags.length) {
       body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Check these before sending')),
-        h('div.col', q.flags.slice(0, 14).map((f) => h('div.issue', { onclick: () => reveal(f) }, h('div.w', f.message), h('div.x', f.path && f.path.startsWith('letter') ? tr('In the cover letter. Click to show.') : tr('In the CV. Click to show.')))))));
+        h('div.col', q.flags.slice(0, 14).map((f) => pressable(h('div.issue', { onclick: () => reveal(f) }, h('div.w', f.message), h('div.x', f.path && f.path.startsWith('letter') ? tr('In the cover letter. Click to show.') : tr('In the CV. Click to show.'))))))));
     }
 
     if ((app.editNotes || []).length) {
@@ -350,22 +384,16 @@ export async function mount$(root, params, shell) {
         h('div.tiny.muted.mt-8', tr('Dashed keywords are not in your documents. That is fine when you do not have that skill.'))));
     }
 
-    const hum = h('button.btn.btn-sm', ic('wand', 14), tr('Humanize again'));
-    const humStatus = h('span.tiny.muted');
-    hum.addEventListener('click', async () => {
-      const ready = await readiness();
-      if (!ready.ok) { toast(ready.reason, { type: 'bad' }); return; }
-      busy(hum, true, tr(' Editing'));
-      humStatus.textContent = '';
-      try {
-        const before = { cv: clone(app.cv), letter: clone(app.letter) };
-        const n = await humanize(app, { onStatus: (m) => { humStatus.textContent = m === 'thinking' ? tr('Thinking') : m; } });
-        if (n) { app.history = app.history || []; app.history.unshift({ at: new Date().toISOString(), label: tr('Before humanizing'), ...before }); app.history = app.history.slice(0, 8); }
-        await saveApp(app);
-        toast(n ? (n > 1 ? tr`The editor changed ${n} passages.` : tr`The editor changed ${n} passage.`) : tr('The editor found nothing to change.'));
-        refresh();
-      } catch (e) { toast(e.message, { type: 'bad' }); busy(hum, false); humStatus.textContent = ''; }
-    });
+    const hum = h('button.btn.btn-sm', { disabled: !!ui.working }, ic('wand', 14), tr('Humanize again'));
+    hum.addEventListener('click', () => work(tr('Editing'), async (hooks) => {
+      const before = { cv: clone(app.cv), letter: clone(app.letter) };
+      const n = await humanize(app, hooks);
+      if (left) return;
+      if (n) { app.history = app.history || []; app.history.unshift({ at: new Date().toISOString(), label: tr('Before humanizing'), ...before }); app.history = app.history.slice(0, 8); }
+      await saveApp(app);
+      toast(n ? (n > 1 ? tr`The editor changed ${n} passages.` : tr`The editor changed ${n} passage.`) : tr('The editor found nothing to change.'));
+      if (!left) refresh();
+    }));
 
     const mem = h('div.card.card-pad');
     const pend = app.pending || {};
@@ -373,59 +401,61 @@ export async function mount$(root, params, shell) {
     if (app.memorySaved) mount(mem, h('div.row', h('span.dot.ok'), h('span.small', tr('Your answers for this job are saved in memory.'))));
     else if (hasNew) {
       const b = h('button.btn.btn-sm', ic('save', 14), tr('Save to memory'));
-      b.addEventListener('click', async () => { busy(b, true); const r = await commitMemory(app); toast(tr`Saved to memory: ${[r.facts === 1 ? tr`${r.facts} fact` : tr`${r.facts} facts`, !r.gaps ? '' : r.gaps === 1 ? tr`${r.gaps} gap` : tr`${r.gaps} gaps`].filter(Boolean).join(', ')}.`); renderInspector(); });
+      b.addEventListener('click', async () => {
+        busy(b, true);
+        let r = null;
+        try { r = await commitMemory(app); } catch (e) { toast(tr('Could not save to memory: ') + e.message, { type: 'bad' }); busy(b, false); return; }
+        toast(tr`Saved to memory: ${[r.facts === 1 ? tr`${r.facts} fact` : tr`${r.facts} facts`, !r.gaps ? '' : r.gaps === 1 ? tr`${r.gaps} gap` : tr`${r.gaps} gaps`].filter(Boolean).join(', ')}.`);
+        renderInspector();
+      });
       mount(mem, h('div.small.soft.mb-8', tr('What you answered for this job is not in memory yet.')), b);
     } else mount(mem, h('div.small.muted', tr('Nothing new to save to memory for this job.')));
 
     const toStyle = (label) => h('button.linklike', { onclick: () => shell.navigate('memory', { tab: 'style' }) }, label);
-    body.appendChild(h('div.col.gap-4', h('div.row.wrap', hum, humStatus),
+    body.appendChild(h('div.col.gap-4', h('div.row.wrap', hum),
       h('div.tiny.muted', activeSample() ? [tr('Follows '), toStyle(tr('your writing sample')), '.'] : [tr('Want it to sound more like you? '), toStyle(tr('Add a text you wrote')), '.'])));
     body.appendChild(mem);
   }
 
   function refineTab() {
-    let target = ui.mode === 'letter' ? 'letter' : 'cv';
+    const target = ui.mode === 'both' ? ui.target : ui.mode;
     const ta = h('textarea.textarea', { rows: 4, placeholder: tr('Tell the AI what to change. For example: shorten the letter to three paragraphs, or put the Power BI work first.') });
-    const status = h('div.tiny.muted', { style: { minHeight: '16px' } });
-    const go = h('button.btn.btn-primary', ic('sparkles', 15), tr('Apply change'));
-    const run = async (text) => {
+    ta.value = ui.instruction;
+    ta.addEventListener('input', () => { ui.instruction = ta.value; });
+    const go = h('button.btn.btn-primary', { disabled: !!ui.working }, ic('sparkles', 15), tr('Apply change'));
+    const run = (text) => {
       const instruction = (text || ta.value).trim();
       if (!instruction) { ta.focus(); return; }
-      const ready = await readiness();
-      if (!ready.ok) { toast(ready.reason, { type: 'bad' }); return; }
-      busy(go, true, tr(' Working'));
-      const ctrl = new AbortController();
-      try {
-        const note = await refine(app, target, instruction, { signal: ctrl.signal, onStatus: (m) => { status.textContent = m === 'thinking' ? tr('Thinking') : m; }, onDelta: () => { status.textContent = tr('Rewriting'); } });
+      work(tr('Rewriting'), async (hooks) => {
+        const note = await refine(app, target, instruction, hooks);
+        if (left) return;
         await saveApp(app);
-        ui.mode = ui.mode === 'both' ? 'both' : target;
         toast(note || tr('Change applied.'));
-        ta.value = '';
+        if (!text) ui.instruction = '';
+        if (left) return;
+        if (ui.mode !== 'both') ui.mode = target;
         renderBar();
         refresh();
-      } catch (e) {
-        toast(e.message, { type: 'bad' });
-        busy(go, false);
-        status.textContent = '';
-      }
+      });
     };
     go.addEventListener('click', () => run());
     const quick = target === 'letter'
       ? [tr('Make it shorter'), tr('More formal'), tr('More direct'), tr('Stronger opening'), tr('Mention my availability')]
       : [tr('Tighten the bullets'), tr('Shorten to one page'), tr('Put the most relevant job first'), tr('Make the profile more concrete')];
-    const seg = segmented([{ value: 'cv', label: tr('CV') }, { value: 'letter', label: tr('Cover letter') }], target, (v) => { target = v; ui.mode = ui.mode === 'both' ? 'both' : v; renderBar(); refresh({ keepScroll: false }); ui.tab = 'refine'; renderInspector(); });
+    const seg = segmented([{ value: 'cv', label: tr('CV') }, { value: 'letter', label: tr('Cover letter') }], target, (v) => { ui.target = v; if (ui.mode !== 'both') ui.mode = v; renderBar(); refresh({ keepScroll: false }); });
     body.appendChild(h('div.col.gap-12',
       h('div.row.between', h('span.eyebrow', tr('Change with AI')), seg),
       ta,
-      h('div.quick', quick.map((qk) => h('button', { onclick: () => run(qk) }, qk))),
-      h('div.row', go, status),
+      h('div.quick', quick.map((qk) => h('button', { disabled: !!ui.working, onclick: () => run(qk) }, qk))),
+      h('div.row', go),
       h('div.tiny.muted', tr('The AI keeps to your material: it will not add experience you do not have. You can also click any text on the page and type.'))));
 
     const hist = app.history || [];
     if (hist.length) {
       body.appendChild(h('div', h('div.eyebrow.mb-8', tr('History')),
-        h('div.col', hist.map((v, i) => h('div.issue', {
+        h('div.col', hist.map((v, i) => pressable(h('div.issue', {
           onclick: async () => {
+            if (!free()) return;
             const ok = await confirmDialog(tr('Restore this version?'), tr`Both documents go back to the state "${v.label}" (${shortDate(v.at)}). The current version is kept in History.`, { ok: tr('Restore') });
             if (!ok) return;
             const cur = { at: new Date().toISOString(), label: tr('Before restoring'), cv: clone(app.cv), letter: clone(app.letter) };
@@ -433,18 +463,18 @@ export async function mount$(root, params, shell) {
             if (v.letter) app.letter = clone(v.letter);
             app.history.splice(i, 1);
             app.history.unshift(cur);
-            await saveApp(app);
+            await save();
             refresh();
             toast(tr('Version restored.'));
           },
-        }, h('div.w', v.label), h('div.x', new Date(v.at).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' })))))));
+        }, h('div.w', v.label), h('div.x', new Date(v.at).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }))))))));
     }
   }
 
   function designTab() {
     const ct = country(app.country);
     const d = app.design;
-    const set = (k, v) => { d[k] = v; saveApp(app); refresh(); };
+    const set = (k, v) => { d[k] = v; save(); refresh(); };
 
     const pal = h('div.swatches', PALETTES.map((p) => h('button.swatch' + (d.palette === p.id ? '.on' : ''), { onclick: () => set('palette', p.id), title: p.name },
       h('div.bars', h('i', { style: { background: p.primary } }), h('i', { style: { background: p.secondary } }), h('i', { style: { background: p.tint } })),
@@ -462,17 +492,17 @@ export async function mount$(root, params, shell) {
       app.country = countrySel.value;
       const nc = country(app.country);
       d.photo = !!state.photo && nc.photo === 'expected';
-      saveApp(app); renderBar(); refresh({ keepScroll: false });
+      save(); renderBar(); refresh({ keepScroll: false });
     });
     const langSel = h('select.select', [...LANGS.map((l) => h('option', { value: l.code, selected: l.code === app.language }, tr(l.name))),
       app.language === 'other' ? h('option', { value: 'other', selected: true }, app.languageName || tr('Other')) : null]);
     langSel.addEventListener('change', () => {
       app.language = langSel.value;
-      saveApp(app); renderBar(); refresh();
+      save(); renderBar(); refresh();
       toast(tr('Headings switched. To translate the text itself, write the documents again.'), { type: 'info', action: { label: tr('Write again'), fn: regenerate } });
     });
     const dateIn = h('input.input', { type: 'date', value: app.letterDate || isoDate() });
-    dateIn.addEventListener('change', () => { app.letterDate = dateIn.value || isoDate(); saveApp(app); refresh(); });
+    dateIn.addEventListener('change', () => { app.letterDate = dateIn.value || isoDate(); save(); refresh(); });
 
     body.appendChild(h('div.col.gap-16',
       h('div', h('div.eyebrow.mb-8', tr('Format')),
@@ -502,9 +532,9 @@ export async function mount$(root, params, shell) {
     notes.value = app.notes || '';
     notes.addEventListener('input', () => { app.notes = notes.value; persist(); });
     const titleIn = h('input.input', { value: app.title || '' });
-    titleIn.addEventListener('change', () => { app.title = titleIn.value.trim() || app.title; saveApp(app); renderBar(); });
+    titleIn.addEventListener('change', () => { app.title = titleIn.value.trim() || app.title; save(); renderBar(); });
     const compIn = h('input.input', { value: app.company || '' });
-    compIn.addEventListener('change', () => { app.company = compIn.value.trim(); saveApp(app); renderBar(); });
+    compIn.addEventListener('change', () => { app.company = compIn.value.trim(); save(); renderBar(); });
 
     body.appendChild(h('div.col.gap-12',
       h('div.grid-2', field(tr('Status'), statusSel), field(tr('Applied on'), applied)),
@@ -514,8 +544,8 @@ export async function mount$(root, params, shell) {
     const files = (app.exports || []).slice(0, 6);
     if (files.length) {
       body.appendChild(h('div', h('div.eyebrow.mb-8', tr('Saved files')),
-        h('div.col', files.map((f) => h('div.issue', { onclick: () => fs.reveal(f.path).catch((e) => toast(e.message, { type: 'bad' })) },
-          h('div.w.ellipsis', f.name), h('div.x.ellipsis', `${shortDate(f.at)} · ${f.dir}`))))));
+        h('div.col', files.map((f) => pressable(h('div.issue', { onclick: () => fs.reveal(f.path).catch((e) => toast(e.message, { type: 'bad' })) },
+          h('div.w.ellipsis', f.name), h('div.x.ellipsis', `${shortDate(f.at)} · ${f.dir}`)))))));
     }
 
     if (an && an.requirements && an.requirements.length) {
@@ -545,10 +575,13 @@ export async function mount$(root, params, shell) {
   window.__studio = { app, refresh, ui };
 
   return async () => {
+    left = true;
+    if (ui.working) ui.working.abort();
     window.removeEventListener('resize', onResize);
+    onResize.cancel();
     if (editing) editing.blur();
-    persist.flush();
     delete window.__studio;
+    await persist.flush();
   };
 }
 

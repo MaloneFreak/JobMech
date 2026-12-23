@@ -1,11 +1,11 @@
 // JobMech 2 - application shell: start-up, theme, sidebar and navigation between views.
 import * as store from './store.js';
 import { state, statusOf } from './store.js';
-import { h, ic, mount, toast, clear } from './ui.js';
-import { app as hostApp } from './host.js';
+import { h, ic, mount, toast, clear, pressable, confirmDialog } from './ui.js';
+import { app as hostApp, on, damaged } from './host.js';
 import { activeConfig, readiness } from './ai/client.js';
 import { country } from './countries.js';
-import { relTime } from './util.js';
+import { flushPending } from './util.js';
 import { checkForUpdate, available } from './update.js';
 import * as radar from './radar/engine.js';
 import { tr } from './i18n.js';
@@ -39,10 +39,19 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => appl
 
 // ---------------------------------------------------------------------------------- navigation
 
-export async function navigate(name, params = {}) {
+// One screen at a time: a click that comes while another screen is still opening waits for it.
+let opening = Promise.resolve();
+export function navigate(name, params = {}) {
+  const next = opening.then(() => open(name, params));
+  opening = next.catch(() => {});
+  return next;
+}
+
+async function open(name, params) {
   if (shell.cleanup) {
-    try { const ok = await shell.cleanup(); if (ok === false) return; } catch (e) { console.error(e); }
+    const cleanup = shell.cleanup;
     shell.cleanup = null;
+    try { await cleanup(); } catch (e) { console.error(e); toast(tr('The last change could not be saved: ') + (e && e.message ? e.message : e), { type: 'bad' }); }
   }
   shell.route = { name, ...params };
   $app.classList.toggle('rail', name === 'studio');
@@ -86,11 +95,11 @@ function renderSide() {
   const list = state.apps.filter((a) => !q || (a.title + ' ' + a.company).toLowerCase().includes(q));
   const items = list.map((a) => {
     const st = statusOf(a.status);
-    return h('div.app-item' + (r.id === a.id ? '.on' : ''), { onclick: () => openApp(a.id), title: a.company ? tr`${a.title} at ${a.company}` : a.title },
+    return pressable(h('div.app-item' + (r.id === a.id ? '.on' : ''), { onclick: () => openApp(a.id), title: a.company ? tr`${a.title} at ${a.company}` : a.title },
       h('span.dot' + (st.dot ? '.' + st.dot : '')),
       h('div.grow',
         h('div.t', a.title),
-        h('div.s', h('span.ellipsis', a.company || tr(country(a.country).name)), h('span.code-badge', a.country === 'XX' ? 'INT' : a.country))));
+        h('div.s', h('span.ellipsis', a.company || tr(country(a.country).name)), h('span.code-badge', a.country === 'XX' ? 'INT' : a.country)))));
   });
 
   const search = h('input.input.input-sm', { type: 'search', placeholder: tr('Search'), value: shell.query });
@@ -120,6 +129,34 @@ function renderSide() {
         h('div.txt.grow', h('div.a.ellipsis', aiLabel), h('div.b.ellipsis', aiSub)))));
 }
 
+// ---------------------------------------------------------------------------------- the end of the program
+
+// JobMech.exe asks before it closes the window: what was typed a moment ago still has to reach the disk.
+let asking = false;
+on('app.closing', async () => {
+  if (asking) { hostApp.closeAnswer(true).catch(() => {}); return; }
+  asking = true;
+  let stay = false;
+  try {
+    if (state.writing) {
+      hostApp.closeAnswer(true).catch(() => {});                    // stop waiting, the user decides
+      stay = !(await confirmDialog(tr('Close JobMech now?'), tr('The AI is still writing your documents. What it has written so far would be lost.'), { ok: tr('Close anyway'), cancel: tr('Keep writing'), danger: true }));
+    }
+    if (!stay) {
+      const el = document.activeElement;
+      if (el && el.isContentEditable) el.blur();                    // text on the page counts once it is left
+      await flushPending();
+    }
+  } finally { asking = false; hostApp.closeAnswer(stay).catch(() => {}); }
+});
+
+/** Names the files that could not be read. A copy of each is in backups\damaged, so nothing is lost for good. */
+export function reportDamage() {
+  const names = [...new Set([...damaged.keys(), ...state.unreadable.map((n) => 'applications/' + n)])].map((n) => n.replace(/\//g, '\\'));
+  if (!names.length) return;
+  toast(tr`These files are damaged and could not be read: ${names.slice(0, 5).join(', ')}. Copies are in the folder backups\\damaged. If you have a backup, you can restore it under Settings, Data and about.`, { type: 'bad', ms: 20000 });
+}
+
 // ---------------------------------------------------------------------------------- start-up
 
 window.addEventListener('error', (e) => hostApp.log('JS', `${e.message} @ ${e.filename}:${e.lineno}`));
@@ -147,6 +184,8 @@ async function boot() {
       const m = state.migrated;
       setTimeout(() => toast(tr`Welcome to JobMech 2. Your ${[m.apps === 1 ? tr`${m.apps} application` : tr`${m.apps} applications`, tr('memory'), m.photo ? tr('photo') : ''].filter(Boolean).join(', ')}${m.key ? tr(' and API key') : ''} were carried over.`, { ms: 9000 }), 600);
     }
+
+    setTimeout(reportDamage, 600);
 
     if (!state.settings.onboarded) {
       const onb = await import('./views/onboarding.js');

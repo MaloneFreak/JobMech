@@ -259,12 +259,17 @@ function snapshot(app, label) {
   app.history = app.history.slice(0, 8);
 }
 
+// What a rewrite replaces. It reaches the application in one go, when everything is written.
+const WRITTEN = ['cv', 'letter', 'labels', 'pending', 'editNotes', 'history', 'legacy', 'generatedAt'];
+
 /**
- * Writes both documents for an application. Mutates and returns `app`.
+ * Writes both documents for an application, stores them on `app` and returns it. When it fails or is cancelled halfway,
+ * `app` stays exactly as it was: never a new CV next to the old letter.
  * hooks: { signal, onStage(id, state, detail), onDelta(text), onStatus(message) }
  * stages: cv, letter, edit
  */
-export async function generateDocuments(app, hooks = {}) {
+export async function generateDocuments(target, hooks = {}) {
+  const app = { ...target, history: [...(target.history || [])] };
   const { signal, onStage = () => {}, onDelta, onStatus } = hooks;
   const base = { signal, onDelta, onStatus };
   const analysis = app.job && app.job.analysis;
@@ -330,7 +335,8 @@ export async function generateDocuments(app, hooks = {}) {
   sanitizeDocs(app);
   app.legacy = false;
   app.generatedAt = new Date().toISOString();
-  return app;
+  for (const k of WRITTEN) target[k] = app[k];
+  return target;
 }
 
 async function runHumanizePass(app, fields, scope, hooks = {}) {
@@ -404,7 +410,7 @@ export async function humanize(app, hooks = {}) {
   for (const [path, value] of Object.entries(res.edits || {})) {
     if (!(path in fields) || typeof value !== 'string') continue;
     const next = sanitize(value, ctx);
-    if (next === fields[path]) continue;
+    if (next === fields[path] || deepGet(app, path) !== fields[path]) continue;      // unchanged, or changed by hand meanwhile
     const isBullet = /\.(bullets|details)\.\d+$/.test(path) || /^letter\.paragraphs\.\d+$/.test(path);
     if (!next) { if (isBullet) removals.push(path); continue; }      // only list items may be deleted
     deepSet(app, path, next);

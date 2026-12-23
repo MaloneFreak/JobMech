@@ -2,16 +2,10 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <title>JobMech</title>
 <link rel="icon" href="assets/icon-256.png">
-<script>
-  // apply the saved theme before first paint (the real settings load a moment later)
-  try {
-    var t = localStorage.getItem('jm-theme') || 'system';
-    var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  } catch (e) {}
-</script>
+<script src="js/theme.js"></script>
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/doc.css">
 <style id="print-page">@page { margin: 0; }</style>

@@ -1,11 +1,13 @@
 // Bridge to the native host (JobMech.exe). Every capability outside the page goes through here:
 // files, API keys, network, dialogs and PDF printing.
 import { tr, fromHost } from './i18n.js';
+import { crc32, utf8 } from './util.js';
 
 const wv = window.chrome && window.chrome.webview;
 export const hosted = !!wv;
 
-let seq = 0;
+// Starts anywhere: after a reload, a late answer to the page before must not pass for an answer to this one.
+let seq = Math.floor(Math.random() * 1e9);
 const pending = new Map();
 const listeners = new Map();
 
@@ -41,12 +43,29 @@ export function on(event, fn) {
 }
 
 // ---- storage inside the data folder -------------------------------------------------------
+
+/** JSON files that could not be read since the start: path -> where a copy was put. */
+export const damaged = new Map();
+
+/**
+ * A damaged file reads as if it were missing, and the next save would write over it. So a copy goes to backups\damaged
+ * first. The name carries a checksum: the same damage is copied once, not at every start.
+ */
+async function keepDamaged(path, text) {
+  const sum = crc32(utf8(text)).toString(16).padStart(8, '0');
+  const copy = 'backups/damaged/' + path.replace(/[\\/]+/g, '-').replace(/\.json$/i, '') + '-' + sum + '.json';
+  damaged.set(path, copy);
+  if (!(await store.exists(copy))) await store.write(copy, text);
+}
+
 export const store = {
   async read(path) { const r = await call('store.read', { path }); return r.exists ? r.text : null; },
   async readJson(path, fallback = null) {
     const t = await store.read(path);
     if (t == null || !t.trim()) return fallback;
-    try { return JSON.parse(t); } catch { return fallback; }
+    try { return JSON.parse(t); } catch { /* below */ }
+    await keepDamaged(path, t).catch(() => {});
+    return fallback;
   },
   write(path, text) { return call('store.write', { path, text }); },
   writeJson(path, value) { return call('store.write', { path, text: JSON.stringify(value, null, 1) }); },
@@ -106,6 +125,8 @@ export const fs = {
 export const app = {
   info: () => call('app.info'),
   quit: () => call('app.quit'),
+  /** The answer to the event 'app.closing': everything is saved and the window may close, or it has to stay open. */
+  closeAnswer: (stay) => call('app.closeAnswer', { stay: !!stay }),
   openExternal: (url) => call('shell.open', { url }),
   theme: (dark, bg, fg) => call('window.theme', { dark, bg, fg }),
   hardware: () => call('sys.hardware'),

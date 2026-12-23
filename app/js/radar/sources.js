@@ -48,6 +48,11 @@ export class SourceError extends Error {
   constructor(message, status = 0) { super(message); this.name = 'SourceError'; this.status = status; }
 }
 
+/** Runs one request after another. When one fails, the ads that were already found travel with the error. */
+async function keeping(found, fn) {
+  try { return await fn(); } catch (e) { if (e && e.name !== 'AbortError') e.jobs = found(); throw e; }
+}
+
 const enc = encodeURIComponent;
 const query = (o) => Object.entries(o).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `${k}=${v === '{{secret}}' ? v : enc(v)}`).join('&');
 const iso = (v) => { if (v == null || v === '') return ''; const t = typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : ''; };
@@ -162,7 +167,7 @@ async function arbeitnow({ days, signal, onProgress }) {
   const jobs = [];
   const since = Date.now() - days * 86400000;
   for (let page = 1; page <= 4; page++) {
-    const j = await get(`${ENDPOINTS.arbeitnow}?page=${page}`, { signal, name: 'Arbeitnow' });
+    const j = await keeping(() => jobs, () => get(`${ENDPOINTS.arbeitnow}?page=${page}`, { signal, name: 'Arbeitnow' }));
     const data = Array.isArray(j.data) ? j.data : [];
     for (const x of data) {
       const posted = iso(x.created_at);
@@ -270,7 +275,7 @@ async function adzuna({ profile, days, signal, onProgress, spend }) {
   const allowed = spend('adzuna', calls.length, 120);
   const jobs = new Map();
   for (let i = 0; i < allowed; i++) {
-    const j = await get(`${ENDPOINTS.adzuna.replace('{country}', profile.country)}/1?${query({ app_id: profile.sources.adzunaId, app_key: '{{secret}}', ...calls[i], max_days_old: days, sort_by: 'date', results_per_page: 50 })}`, { signal, name: 'Adzuna', secret: KEYS.adzuna.name });
+    const j = await keeping(() => [...jobs.values()], () => get(`${ENDPOINTS.adzuna.replace('{country}', profile.country)}/1?${query({ app_id: profile.sources.adzunaId, app_key: '{{secret}}', ...calls[i], max_days_old: days, sort_by: 'date', results_per_page: 50 })}`, { signal, name: 'Adzuna', secret: KEYS.adzuna.name }));
     for (const x of j.results || []) {
       if (!x || !x.id) continue;
       jobs.set(String(x.id), {
@@ -296,7 +301,7 @@ async function jsearch({ profile, days, signal, onProgress, spend, turn }) {
   const jobs = new Map();
   for (let i = 0; i < allowed; i++) {
     const q = all[(turn('jsearch') + i) % all.length];
-    const j = await get(`${ENDPOINTS.jsearch}?${query({ query: q, country: land.code, date_posted: days <= 3 ? '3days' : days <= 7 ? 'week' : 'month', page: 1, num_pages: 1 })}`, { headers: { 'X-RapidAPI-Key': '{{secret}}', 'X-RapidAPI-Host': KEYS.jsearch.host }, signal, name: 'JSearch', secret: KEYS.jsearch.name });
+    const j = await keeping(() => [...jobs.values()], () => get(`${ENDPOINTS.jsearch}?${query({ query: q, country: land.code, date_posted: days <= 3 ? '3days' : days <= 7 ? 'week' : 'month', page: 1, num_pages: 1 })}`, { headers: { 'X-RapidAPI-Key': '{{secret}}', 'X-RapidAPI-Host': KEYS.jsearch.host }, signal, name: 'JSearch', secret: KEYS.jsearch.name }));
     const list = Array.isArray(j.data) ? j.data : (j.data && j.data.jobs) || [];
     for (const x of list) {
       if (!x || !x.job_id || (x.job_country && x.job_country.toUpperCase() !== land.market)) continue;

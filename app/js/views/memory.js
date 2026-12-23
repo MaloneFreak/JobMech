@@ -1,7 +1,7 @@
 // Memory: everything JobMech knows about you. Profile, career story, verified facts and known gaps,
 // all kept in data/memory.md so you (or any other AI tool) can read and edit it. The writing style tab
 // holds a text of your own (data/writing-sample.md) that shows how you write; no facts are taken from it.
-import { state, saveMemory, saveRawMemory, saveSettings, serializeMemory, reloadMemory, reloadSample, saveSample, activeSample } from '../store.js';
+import { state, subscribe, saveMemory, saveRawMemory, saveSettings, serializeMemory, reloadMemory, reloadSample, saveSample, activeSample } from '../store.js';
 import { MIN_WORDS, styleExcerpt, styleStats } from '../style.js';
 import { h, ic, mount, clear, toast, confirmDialog, promptDialog, switchEl, busy } from '../ui.js';
 import { storyEditor, photoPicker, profileForm } from './parts.js';
@@ -21,6 +21,9 @@ export async function mount$(root, params) {
   const nav = h('div.subnav');
   const body = h('div.split-body');
   let leave = null;
+  let reread = null;              // what the open tab does when memory.md was changed in another program
+  const off = subscribe((what) => { if (what === 'memory' && reread) reread(); });
+  const failed = (e) => toast(tr('The last change could not be saved: ') + ((e && e.message) || e), { type: 'bad' });
 
   const tabs = [
     ['profile', 'user', tr('Profile')],
@@ -33,11 +36,12 @@ export async function mount$(root, params) {
   function drawNav() {
     mount(nav, tabs.map(([id, icon, label]) => h('button' + (ui.tab === id ? '.on' : ''), { onclick: () => go(id) }, ic(icon, 16), label,
       id === 'facts' && (state.memory.facts.length + state.memory.gaps.length) ? h('span.n', String(state.memory.facts.length + state.memory.gaps.length)) : null,
-      id === 'style' && activeSample() ? h('span.n', 'on') : null)));
+      id === 'style' && activeSample() ? h('span.n', tr('on')) : null)));
   }
 
   async function go(id) {
     if (leave) { await leave(); leave = null; }
+    reread = null;
     ui.tab = id;
     drawNav();
     clear(body);
@@ -48,7 +52,7 @@ export async function mount$(root, params) {
     const saved = h('span.tiny.muted');
     const form = profileForm(() => { saved.textContent = tr('Saved'); setTimeout(() => { saved.textContent = ''; }, 1500); });
     const photo = photoPicker();
-    leave = async () => form.flush();
+    leave = () => form.flush();
     mount(body,
       h('div.section', h('div.row', h('div.h2', tr('About you')), saved), h('div.desc', tr('These details head your documents. JobMech shows or hides each one according to the country: a date of birth appears on a German CV, never on an American resume.')),
         h('div.card.card-pad', form.el)),
@@ -58,8 +62,15 @@ export async function mount$(root, params) {
   function story() {
     const status = h('span.tiny.muted');
     const ed = storyEditor({ value: state.memory.story, onInput: () => { status.textContent = tr('Not saved'); save(); } });
-    const save = debounce(async () => { state.memory.story = ed.value.trim(); await saveMemory(); status.textContent = tr('Saved'); }, 900);
-    leave = async () => save.flush();
+    let typed = false;
+    ed.textarea.addEventListener('input', () => { typed = true; });
+    const save = debounce(async () => {
+      typed = false;
+      state.memory.story = ed.value.trim();
+      try { await saveMemory(); status.textContent = tr('Saved'); } catch (e) { typed = true; failed(e); }
+    }, 900);
+    leave = () => save.flush();
+    reread = () => { if (!typed && ed.value.trim() !== state.memory.story) ed.value = state.memory.story; };
     ed.textarea.style.minHeight = '340px';
     mount(body,
       h('div.section', h('div.row', h('div.h2', tr('Career story')), status),
@@ -71,6 +82,7 @@ export async function mount$(root, params) {
     const list = h('div.col');
     const gapsEl = h('div.gapchips');
 
+    reread = () => { drawFacts(); drawGaps(); drawNav(); };
     const drawFacts = () => {
       const fs_ = state.memory.facts;
       if (!fs_.length) { mount(list, h('div.small.muted', tr('Nothing yet. When you answer questions for a job, the answers are kept here so you are never asked twice.'))); return; }
@@ -161,8 +173,10 @@ export async function mount$(root, params) {
       shown.style.display = s.enough ? '' : 'none';
       drawNav();
     };
-    const save = debounce(async () => { await saveSample(ed.value); saved.textContent = tr('Saved'); draw(); }, 700);
-    leave = async () => save.flush();
+    const save = debounce(async () => {
+      try { await saveSample(ed.value); saved.textContent = tr('Saved'); draw(); } catch (e) { failed(e); }
+    }, 700);
+    leave = () => save.flush();
     ed.textarea.style.minHeight = '260px';
     const use = switchEl(state.settings.ai.matchStyle !== false, async (v) => { state.settings.ai.matchStyle = v; await saveSettings(); draw(); }, tr('Write my CVs and cover letters in this style'));
     mount(body,
@@ -206,7 +220,7 @@ export async function mount$(root, params) {
     h('div.split', nav, body));
   drawNav();
   await go(ui.tab);
-  return async () => { if (leave) await leave(); };
+  return async () => { off(); if (leave) await leave(); };
 }
 
 export { mount$ as mount };

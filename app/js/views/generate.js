@@ -1,5 +1,5 @@
 // Runs the writing pipeline behind a progress dialog, and stores what the candidate told us in memory.
-import { h, ic, mount, clear } from '../ui.js';
+import { h, ic, mount, clear, openOverlay } from '../ui.js';
 import { generateDocuments } from '../ai/pipeline.js';
 import { state, saveApp, addFacts, addGaps, saveMemory, activeSample } from '../store.js';
 import { isoDate } from '../util.js';
@@ -41,11 +41,12 @@ export function runGeneration(app) {
       h('div.modal-body', list, live, status),
       foot);
     const ov = h('div.overlay', box);
-    document.body.appendChild(ov);
+    const away = openOverlay(ov, box, title);
+    state.writing = true;
 
     let ctrl = null;
     let timer = null;
-    const close = (ok) => { clearInterval(timer); ov.remove(); resolve(ok); };
+    const close = (ok) => { clearInterval(timer); state.writing = false; away(); resolve(ok); };
 
     const setRow = (id, st, detail) => {
       const r = rows[id];
@@ -59,13 +60,16 @@ export function runGeneration(app) {
     };
 
     const start = async () => {
+      state.writing = true;
       ctrl = new AbortController();
       title.textContent = tr('Writing your application');
       status.textContent = '';
       status.style.color = '';
       live.textContent = '';
       for (const s of steps) { rows[s.id].row.className = 'gs'; clear(rows[s.id].icEl); rows[s.id].tm.textContent = ''; rows[s.id].sub.textContent = rows[s.id].baseSub; }
-      mount(foot, h('button.btn', { onclick: () => { ctrl.abort(); } }, tr('Cancel')));
+      const cancel = h('button.btn', { onclick: () => { ctrl.abort(); } }, tr('Cancel'));
+      mount(foot, cancel);
+      cancel.focus();
       timer = setInterval(() => {
         for (const s of steps) {
           const r = rows[s.id];
@@ -85,6 +89,7 @@ export function runGeneration(app) {
         close(true);
       } catch (e) {
         clearInterval(timer);
+        state.writing = false;
         if (e && e.name === 'AbortError') { close(false); return; }
         for (const s of steps) if (rows[s.id].row.classList.contains('on')) setRow(s.id, 'fail', tr('Stopped here'));
         title.textContent = tr('The AI could not finish');

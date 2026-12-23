@@ -40,6 +40,16 @@ function append(el, kids) {
   }
 }
 
+/** Lets the keyboard use an element that reacts to a click: Tab reaches it, Enter and the space bar press it. */
+export function pressable(el, role = 'button') {
+  el.tabIndex = 0;
+  if (role) el.setAttribute('role', role);
+  el.addEventListener('keydown', (e) => {
+    if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); el.click(); }
+  });
+  return el;
+}
+
 export const ic = (name, size = 16) => {
   const s = document.createElement('span');
   s.style.display = 'contents';
@@ -53,7 +63,7 @@ export function mount(el, ...kids) { clear(el); append(el, kids); return el; }
 // ---- toasts --------------------------------------------------------------------------------
 let toastHost = null;
 export function toast(message, { type = 'ok', action = null, ms = 4200 } = {}) {
-  if (!toastHost) { toastHost = h('div.toasts'); document.body.appendChild(toastHost); }
+  if (!toastHost) { toastHost = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); document.body.appendChild(toastHost); }
   const t = h('div.toast.' + type,
     ic(type === 'bad' ? 'alert' : type === 'info' ? 'info' : 'check'),
     h('div.grow', message),
@@ -64,14 +74,50 @@ export function toast(message, { type = 'ok', action = null, ms = 4200 } = {}) {
 }
 
 // ---- modal dialogs --------------------------------------------------------------------------
+let dialogs = 0;
+
+/**
+ * Makes an overlay behave as a dialog: announced as one, the Tab key stays inside, and the keyboard returns to where it
+ * was. Returns the function that takes the overlay away.
+ */
+export function openOverlay(ov, box, titleEl) {
+  const back = document.activeElement;
+  titleEl.id = titleEl.id || 'dialog-' + (++dialogs);
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-labelledby', titleEl.id);
+  const onTab = (e) => {
+    if (e.key !== 'Tab' || !isTop(ov)) return;
+    const stops = [...box.querySelectorAll('button, input, textarea, select, summary, [tabindex="0"]')].filter((x) => !x.disabled && x.offsetParent);
+    if (!stops.length) { e.preventDefault(); return; }
+    const inside = box.contains(document.activeElement);
+    if (!inside || document.activeElement === (e.shiftKey ? stops[0] : stops[stops.length - 1])) { e.preventDefault(); stops[e.shiftKey ? stops.length - 1 : 0].focus(); }
+  };
+  document.addEventListener('keydown', onTab, true);
+  document.body.appendChild(ov);
+  return () => {
+    document.removeEventListener('keydown', onTab, true);
+    ov.remove();
+    if (back && back.isConnected && back !== document.body) back.focus();
+  };
+}
+
+const isTop = (ov) => { const all = document.querySelectorAll('.overlay'); return all[all.length - 1] === ov; };
+
 export function modal({ title, body, actions = [{ label: tr('Close'), value: null }], wide = false, dismissable = true }) {
   return new Promise((resolve) => {
-    const close = (v) => { document.removeEventListener('keydown', onKey, true); ov.remove(); resolve(v); };
+    let away = () => {};
+    const close = (v) => { document.removeEventListener('keydown', onKey, true); away(); resolve(v); };
     const onKey = (e) => {
+      if (!isTop(ov)) return;                                    // another dialog on top answers first
       if (e.key === 'Escape' && dismissable) { e.stopPropagation(); close(null); }
-      if (e.key === 'Enter' && !e.shiftKey && !/TEXTAREA/.test(e.target.tagName)) {
-        const prim = actions.find((a) => a.primary);
-        if (prim && !prim.disabled) { e.preventDefault(); close(resolveValue(prim)); }
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.target.tagName === 'TEXTAREA') return;
+      // Enter means the main button, except on another button of the dialog: then that one is pressed. A key that is
+      // still held down from opening the dialog answers nothing.
+      if (e.repeat) e.preventDefault();
+      else if (!(box.contains(e.target) && /BUTTON|SUMMARY/.test(e.target.tagName))) {
+        const prim = actions.findIndex((a) => a.primary);
+        if (prim >= 0) { e.preventDefault(); foot.children[prim].click(); }
       }
     };
     const resolveValue = (a) => (typeof a.value === 'function' ? a.value() : a.value);
@@ -81,15 +127,16 @@ export function modal({ title, body, actions = [{ label: tr('Close'), value: nul
         close(resolveValue(a));
       },
     }, a.label)));
+    const head = h('div.h2', title);
     const box = h('div.modal' + (wide ? '.wide' : ''),
-      h('div.modal-head', h('div.h2', title)),
+      h('div.modal-head', head),
       h('div.modal-body', typeof body === 'string' ? h('p.soft', { style: { lineHeight: '1.55' } }, body) : body),
       foot);
     const ov = h('div.overlay', { onmousedown: (e) => { if (e.target === ov && dismissable) close(null); } }, box);
-    document.body.appendChild(ov);
+    away = openOverlay(ov, box, head);
     document.addEventListener('keydown', onKey, true);
     const first = box.querySelector('input, textarea, select') || foot.querySelector('.btn-primary, .btn-accent') || foot.lastChild;
-    if (first) setTimeout(() => first.focus(), 30);
+    if (first) setTimeout(() => { if (isTop(ov)) first.focus(); }, 30);
   });
 }
 
@@ -112,6 +159,7 @@ export async function promptDialog(title, { label = '', value = '', placeholder 
 
 // ---- dropdown menu --------------------------------------------------------------------------
 let openMenu = null;
+let menuAnchor = null;
 export function closeMenu() { if (openMenu) { openMenu.remove(); openMenu = null; } }
 
 /** items: [{ label, icon, hint, danger, onclick } | { separator: true } | { heading: 'text' }] */
@@ -137,6 +185,9 @@ export function menu(anchor, items, { align = 'left', width = null } = {}) {
   el.style.left = left + 'px';
   el.style.top = top + 'px';
   openMenu = el;
+  menuAnchor = anchor;
+  el.setAttribute('role', 'menu');
+  for (const x of el.querySelectorAll('.mi')) x.setAttribute('role', 'menuitem');
   const first = el.querySelector('.mi');
   if (first) first.focus();
   return el;
@@ -145,7 +196,7 @@ export function menu(anchor, items, { align = 'left', width = null } = {}) {
 document.addEventListener('mousedown', (e) => { if (openMenu && !openMenu.contains(e.target)) closeMenu(); }, true);
 document.addEventListener('keydown', (e) => {
   if (!openMenu) return;
-  if (e.key === 'Escape') { closeMenu(); return; }
+  if (e.key === 'Escape') { closeMenu(); if (menuAnchor && menuAnchor.isConnected) menuAnchor.focus(); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     const its = [...openMenu.querySelectorAll('.mi')];
