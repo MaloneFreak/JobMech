@@ -58,6 +58,9 @@ export const inline = (name) => (current.id === 'pt' ? name.charAt(0).toLowerCas
 const HOST_PATTERNS = [
   '"{0}" is open in another program. Close it and save again.',
   'The data could not be copied: {0}',
+  'The data could not be replaced, so everything is as it was before: {0}',
+  'The data could not be replaced: {0} Your earlier data is in the file {1}',
+  '{0} forwards to another address, and the saved key is not sent there. Check the address in Settings.',
   'The connection to {0} was interrupted. {1}',
   'This API key was saved for {0} and will not be sent to {1}.',
   'Could not reach {0}. Check your internet connection.',

@@ -277,7 +277,13 @@ export function search({ country = radar.country, ...opts } = {}) {
   emit('search');
   return promise;
 }
-export const stopSearch = () => { if (radar.running) radar.running.ctrl.abort(); };
+/** Stops a running search. Resolves when it has stopped. */
+export const stopSearch = async () => {
+  if (!radar.running) return;
+  const { ctrl, promise } = radar.running;
+  ctrl.abort();
+  await promise.catch(() => {});
+};
 
 async function run(signal, R, { boards } = {}) {
   const p = R.profile;
@@ -313,6 +319,9 @@ async function run(signal, R, { boards } = {}) {
     } catch (e) {
       if (e && e.name === 'AbortError') throw e;
       line.error = String((e && e.message) || e);
+      const found = (e && e.jobs) || [];               // what arrived before it failed still counts
+      line.found = found.length;
+      raw.push(...found);
       parts[id] = 'failed';
     }
     paint();

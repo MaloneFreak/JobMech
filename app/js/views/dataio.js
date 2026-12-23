@@ -3,7 +3,8 @@
 import { state } from '../store.js';
 import { h, ic, modal, toast } from '../ui.js';
 import { dialog, data, fs } from '../host.js';
-import { isoDate } from '../util.js';
+import { isoDate, flushPending } from '../util.js';
+import { stopSearch } from '../radar/engine.js';
 import { tr } from '../i18n.js';
 
 /** Asks where to save, writes one .zip with everything except API keys. Returns the result or null. */
@@ -51,6 +52,8 @@ export async function bringOver({ replacing = true } = {}) {
     path = r.path;
   }
   try {
+    await stopSearch();                   // a search that ends later would write its results into the new data
+    await flushPending();
     await data.importFrom(path);
   } catch (e) {
     toast(e.message || String(e), { type: 'bad' });

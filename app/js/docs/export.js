@@ -8,6 +8,7 @@ import { docNames } from '../doclang.js';
 import { paper } from '../countries.js';
 import { fileSlug, bytesToBase64 } from '../util.js';
 import { tr } from '../i18n.js';
+import { modal } from '../ui.js';
 
 function fileNames(app, ext) {
   const who = fileSlug(state.profile.fullName || 'Candidate', 40);
@@ -65,6 +66,12 @@ async function writeOne(app, kind, format, path) {
  * Asks where to save (one dialog), writes the file(s) and remembers them on the application.
  * Returns null when the user cancels, else { files: [{ name, path }], dirName }.
  */
+const present = async (files) => {
+  const out = [];
+  for (const f of files) if (await fs.exists(f.path)) out.push(f.name);
+  return out;
+};
+
 export async function exportDocs(app, { kind, format, dir = null }) {
   const names = fileNames(app, format);
   const startDir = state.settings.export.lastDir || state.info.downloadsDir;
@@ -77,9 +84,25 @@ export async function exportDocs(app, { kind, format, dir = null }) {
       if (r.cancelled) return null;
       folder = r.path;
     }
-    const sep = folder.endsWith('\\') ? '' : '\\';
-    jobs.push({ kind: 'cv', path: folder + sep + names.cv, name: names.cv });
-    jobs.push({ kind: 'letter', path: folder + sep + names.letter, name: names.letter });
+    const at = folder + (folder.endsWith('\\') ? '' : '\\');
+    const pair = (n = 1) => ['cv', 'letter'].map((k) => {
+      const name = n > 1 ? names[k].replace(/(\.\w+)$/, ` (${n})$1`) : names[k];
+      return { kind: k, path: at + name, name };
+    });
+    let files = pair();
+    if (!dir) {                                    // Windows asks for a single file, but not for a folder
+      const there = await present(files);
+      if (there.length) {
+        const answer = await modal({
+          title: tr('Replace the files?'),
+          body: there.length > 1 ? tr`${there.join(tr(' and '))} are already in this folder.` : tr`${there[0]} is already in this folder.`,
+          actions: [{ label: tr('Cancel'), value: null }, { label: tr('Keep both'), value: 'keep' }, { label: tr('Replace files'), value: 'replace', primary: true }],
+        });
+        if (!answer) return null;
+        if (answer === 'keep') for (let n = 2; (await present(files)).length; n++) files = pair(n);
+      }
+    }
+    jobs.push(...files);
   } else {
     let path;
     if (folder) path = folder + (folder.endsWith('\\') ? '' : '\\') + names[kind];

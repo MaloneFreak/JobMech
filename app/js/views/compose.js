@@ -1,7 +1,7 @@
 // New application: (1) your background + the job posting, (2) fit, questions and design, then the documents.
 import { linkApp } from '../radar/engine.js';
 import { app as hostApp } from '../host.js';
-import { state, newApp, getApp, saveApp, saveMemory, loadDraft, saveDraft, clearDraft } from '../store.js';
+import { state, subscribe, newApp, getApp, saveApp, saveMemory, loadDraft, saveDraft, clearDraft } from '../store.js';
 import { h, ic, mount, clear, toast, field, switchEl, busy } from '../ui.js';
 import { storyEditor } from './parts.js';
 import { analyzeJob } from '../ai/pipeline.js';
@@ -28,9 +28,14 @@ export async function mount$(root, params, shell) {
   // url, radarId, excerpt: only when the posting comes from the Radar
   const ctx = { app: null, jobText: '', country: 'auto', language: 'auto', url: '', radarId: '', excerpt: false, busy: null, saveToMemory: state.settings.memory.autoSave !== false };
 
+  let left = false;
+  let leave = null;             // saves what the open step has not saved yet
+  let reread = null;            // memory.md was changed in another program
+
   if (params.id) {
     ctx.app = await getApp(params.id);
-    if (ctx.app) { ctx.jobText = ctx.app.job.text || ''; }
+    if (!ctx.app) { toast(tr('This application could not be opened: its file is missing or damaged.'), { type: 'bad' }); shell.navigate('applications'); return null; }
+    ctx.jobText = (ctx.app.job && ctx.app.job.text) || '';
   } else if (params.fresh) {
     await clearDraft().catch(() => {});
   } else {
@@ -38,12 +43,18 @@ export async function mount$(root, params, shell) {
     if (d) { ctx.jobText = d.jobText || ''; ctx.country = d.country || 'auto'; ctx.language = d.language || 'auto'; ctx.url = d.url || ''; ctx.radarId = d.radarId || ''; ctx.excerpt = !!d.excerpt; }
   }
 
-  const persistDraft = debounce(() => { if (!ctx.app) saveDraft({ jobText: ctx.jobText, country: ctx.country, language: ctx.language, url: ctx.url, radarId: ctx.radarId, excerpt: ctx.excerpt }).catch(() => {}); }, 600);
+  const persistDraft = debounce(() => (ctx.app ? null : saveDraft({ jobText: ctx.jobText, country: ctx.country, language: ctx.language, url: ctx.url, radarId: ctx.radarId, excerpt: ctx.excerpt }).catch(() => {})), 600);
 
   // ================================================================== step 1
   function stepOne() {
     const mem = state.memory;
     const story = storyEditor({ value: mem.story, onInput: () => markDirty() });
+    let known = mem.story;
+    reread = () => {
+      if (story.value.trim() === known.trim()) story.value = state.memory.story;      // nothing of the user's own in there
+      known = state.memory.story;
+      paint();
+    };
     const saved = h('span.tiny.muted');
     const saveBtn = h('button.btn.btn-sm', ic('save', 14), tr('Save to memory'));
     const badge = h('span.chip');
@@ -59,7 +70,7 @@ export async function mount$(root, params, shell) {
     const markDirty = () => paint();
     saveBtn.addEventListener('click', async () => {
       state.memory.story = story.value.trim();
-      await saveMemory();
+      try { await saveMemory(); } catch (e) { toast(tr('Could not save to memory: ') + e.message, { type: 'bad' }); return; }
       paint();
       toast(tr('Your background was saved to memory.'));
     });
@@ -98,7 +109,9 @@ export async function mount$(root, params, shell) {
       if (!ready.ok) { toast(ready.reason, { type: 'bad', action: { label: tr('Open Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
 
       state.memory.story = storyText;
-      if (state.settings.memory.autoSave !== false) await saveMemory();
+      if (state.settings.memory.autoSave !== false) {
+        try { await saveMemory(); } catch (e) { toast(tr('Could not save to memory: ') + e.message, { type: 'bad' }); return; }
+      }
       paint();
       const ctrl = new AbortController();
       ctx.busy = ctrl;
@@ -112,7 +125,9 @@ export async function mount$(root, params, shell) {
           onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; },
           onDelta: (t) => { status.textContent = tr`Comparing the posting with your background · ${Math.round(t.length / 5)} words`; },
         });
+        if (left) return;
         const app = ctx.app || newApp();
+        const market = app.country;
         app.job = { text: jobText, analysis: an };
         app.title = an.job.title || tr('Application');
         app.company = an.job.company;
@@ -120,18 +135,16 @@ export async function mount$(root, params, shell) {
         app.country = ctx.country !== 'auto' ? ctx.country : an.job.countryCode;
         app.language = ctx.language !== 'auto' ? ctx.language : an.job.language;
         app.languageName = app.language === 'other' ? an.job.languageName : '';
-        app.answers = an.questions.map((q, i) => ({ id: 'q' + (i + 1), q: q.question, why: q.why, a: '', state: 'skipped' }));
-        app.extraNotes = '';
-        app.design.photo = !!state.photo && country(app.country).photo === 'expected';
-        app.status = 'draft';
+        app.answers = mergeAnswers(app.answers, an.questions);
+        if (!ctx.app || app.country !== market) app.design.photo = !!state.photo && country(app.country).photo === 'expected';
         if (ctx.url) app.url = ctx.url;
         await saveApp(app);
         if (ctx.radarId) await linkApp(ctx.radarId, app.id).catch(() => {});
         await clearDraft().catch(() => {});
         ctx.app = app;
-        stepTwo();
+        if (!left) stepTwo();
       } catch (e) {
-        if (!(e && e.name === 'AbortError')) toast(e.message || String(e), { type: 'bad', action: e.kind === 'setup' || e.kind === 'auth' ? { label: tr('Open Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } : null });
+        if (!left && !(e && e.name === 'AbortError')) toast(e.message || String(e), { type: 'bad', action: e.kind === 'setup' || e.kind === 'auth' ? { label: tr('Open Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } : null });
         busy(go, false);
         status.textContent = '';
         cancel.classList.add('hidden');
@@ -157,7 +170,9 @@ export async function mount$(root, params, shell) {
   function stepTwo() {
     const app = ctx.app;
     const an = app.job.analysis || { requirements: [], questions: [], fit: '', job: {} };
-    const save = debounce(() => saveApp(app).catch(() => {}), 500);
+    const save = debounce(() => saveApp(app).catch((e) => { toast(tr('The last change could not be saved: ') + e.message, { type: 'bad' }); }), 500);
+    leave = () => save.flush();
+    reread = null;
 
     // ---- job card
     const titleIn = h('input.input', { value: app.title });
@@ -242,7 +257,7 @@ export async function mount$(root, params, shell) {
       const ready = await readiness();
       if (!ready.ok) { toast(ready.reason, { type: 'bad', action: { label: tr('Open Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
       if (!app.title) app.title = tr('Application');
-      save.flush();
+      await save.flush();
       app.memorySaved = false;
       const ok = await runGeneration(app);
       if (!ok) return;
@@ -265,14 +280,37 @@ export async function mount$(root, params, shell) {
           h('div', h('div.eyebrow.mb-8', tr('Colour')), pal),
           h('div', h('div.eyebrow.mb-8', tr('Font')), fnt))),
       h('div.actionbar',
-        h('button.btn.btn-ghost', { onclick: () => { ctx.jobText = app.job.text; stepOne(); } }, ic('arrowLeft', 16), tr('Back')),
+        h('button.btn.btn-ghost', { onclick: async () => { await save.flush(); leave = null; ctx.jobText = app.job.text; stepOne(); } }, ic('arrowLeft', 16), tr('Back')),
         h('div.grow'), memSw, gen));
   }
 
   if (ctx.app && ctx.app.job && ctx.app.job.analysis) stepTwo();
   else stepOne();
 
-  return async () => { if (ctx.busy) ctx.busy.abort(); persistDraft.flush(); };
+  const off = subscribe((what) => { if (what === 'memory' && reread) reread(); });
+  return async () => {
+    left = true;
+    off();
+    if (ctx.busy) ctx.busy.abort();
+    await persistDraft.flush();
+    if (leave) await leave();
+  };
+}
+
+const plain = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * The questions of a new analysis, with the answers that were already given. Answers to questions that are not asked
+ * again stay as well: the user took the time to write them, and the documents use them.
+ */
+export function mergeAnswers(old, questions) {
+  const given = (old || []).filter((a) => a.state !== 'skipped');
+  const fresh = questions.map((q) => {
+    const i = given.findIndex((a) => plain(a.q) === plain(q.question));
+    const was = i >= 0 ? given.splice(i, 1)[0] : null;
+    return { q: q.question, why: q.why, a: was ? was.a : '', state: was ? was.state : 'skipped' };
+  });
+  return [...fresh, ...given].map((a, i) => ({ ...a, id: 'q' + (i + 1) }));
 }
 
 export { mount$ as mount };

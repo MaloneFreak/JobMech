@@ -1,6 +1,6 @@
 // Applications: the tracker. Every application with its status, searchable, one click from its documents.
 import { state, STATUSES, statusOf, getApp, saveApp, removeApp } from '../store.js';
-import { h, ic, mount, clear, menu, confirmDialog, segmented, toast } from '../ui.js';
+import { h, ic, mount, clear, menu, confirmDialog, segmented, toast, pressable } from '../ui.js';
 import { country } from '../countries.js';
 import { langName } from '../doclang.js';
 import { relTime, shortDate, isoDate } from '../util.js';
@@ -15,10 +15,10 @@ export async function mount$(root, params, shell) {
 
   async function setStatus(summary, id) {
     const app = await getApp(summary.id);
-    if (!app) return;
+    if (!app) { toast(tr('This application could not be opened: its file is missing or damaged.'), { type: 'bad' }); return; }
     app.status = id;
     if (id === 'applied' && !app.appliedAt) app.appliedAt = isoDate();
-    await saveApp(app);
+    try { await saveApp(app); } catch (e) { toast(e.message, { type: 'bad' }); return; }
     draw();
     if (id === 'interview' && !app.interview && app.cv && app.letter) {
       toast(tr('An interview coming up? JobMech can prepare you for it.'), { type: 'info', ms: 9000, action: { label: tr('Prepare'), fn: () => shell.navigate('studio', { id: app.id, tab: 'interview' }) } });
@@ -28,7 +28,7 @@ export async function mount$(root, params, shell) {
   async function del(a) {
     const ok = await confirmDialog(tr('Delete this application?'), tr`"${a.title}" and its documents will be removed from JobMech. Files you already saved elsewhere stay where they are.`, { ok: tr('Delete'), danger: true });
     if (!ok) return;
-    await removeApp(a.id);
+    try { await removeApp(a.id); } catch (e) { toast(e.message, { type: 'bad' }); return; }
     toast(tr('Application deleted.'));
     draw();
   }
@@ -60,13 +60,13 @@ export async function mount$(root, params, shell) {
         { separator: true },
         { label: tr('Delete'), icon: 'trash', danger: true, onclick: () => del(a) },
       ], { align: 'right' }); });
-      return h('tr', { onclick: () => open(a) },
+      return pressable(h('tr', { onclick: () => open(a) },
         h('td', h('div', { style: { fontWeight: 600 } }, a.title), h('div.small.muted', a.company || '')),
         h('td', h('span.code-badge', a.country === 'XX' ? 'INT' : a.country), h('span.small.muted', { style: { marginLeft: '8px' } }, a.language === 'other' ? a.languageName : tr(langName(a.language)))),
         h('td', pill),
         h('td.small.muted.nowrap', shortDate(a.createdAt)),
         h('td.small.muted.nowrap', a.status === 'applied' && a.appliedAt ? tr`Applied ${shortDate(a.appliedAt)}` : relTime(a.updatedAt)),
-        h('td', { style: { width: '40px' } }, more));
+        h('td', { style: { width: '40px' } }, more)), null);
     });
     mount(tableWrap, h('table.table', h('thead', h('tr', [tr('Position'), tr('Market'), tr('Status'), tr('Created'), tr('Last change'), ''].map((t) => h('th', t)))), h('tbody', rows)));
   }

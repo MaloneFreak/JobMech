@@ -6,12 +6,35 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
 
+const waiting = new Set();
+
+/**
+ * Calls `fn` once things have been quiet for `ms`. flush() runs a waiting call right away and resolves when its work
+ * is done; it does nothing when no call waits. cancel() drops a waiting call.
+ */
 export function debounce(fn, ms = 300) {
   let t = null;
-  const d = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
-  d.flush = (...a) => { clearTimeout(t); fn(...a); };
+  let args = [];
+  let work = null;                       // the latest run, so that flush() can also wait for one that has just begun
+  const run = () => {
+    clearTimeout(t); t = null;
+    waiting.delete(d);
+    work = (async () => fn(...args))();
+    return work;
+  };
+  const d = (...a) => {
+    args = a;
+    clearTimeout(t);
+    t = setTimeout(() => { run(); }, ms);
+    waiting.add(d);
+  };
+  d.flush = () => (t ? run() : Promise.resolve(work));
+  d.cancel = () => { clearTimeout(t); t = null; waiting.delete(d); };
   return d;
 }
+
+/** Saves everything that still waits for its moment. For the end of the program. */
+export const flushPending = () => Promise.allSettled([...waiting].map((d) => d.flush()));
 
 export function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

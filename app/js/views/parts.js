@@ -118,7 +118,9 @@ const PROFILE_FIELDS = [
 /** Personal details form. Saves by itself a moment after typing stops. */
 export function profileForm(onSaved = () => {}) {
   const p = state.profile;
-  const save = debounce(async () => { await saveProfile(); onSaved(); }, 500);
+  const save = debounce(async () => {
+    try { await saveProfile(); onSaved(); } catch (e) { toast(tr('The last change could not be saved: ') + e.message, { type: 'bad' }); }
+  }, 500);
   const grid = h('div.grid-2');
   for (const [key, label, ph, span, type] of PROFILE_FIELDS) {
     const input = h('input.input', { type: type || 'text', placeholder: ph, value: p[key] || '', spellcheck: 'false' });

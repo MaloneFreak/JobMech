@@ -91,7 +91,9 @@ namespace JobMech
             }
 
             try { SetCurrentProcessExplicitAppUserModelID("JobMech.Studio"); } catch { }
-            System.Net.ServicePointManager.SecurityProtocol = (System.Net.SecurityProtocolType)(3072 | 12288);
+            // TLS 1.2 and 1.3. A .NET Framework that does not know 1.3 yet refuses the pair.
+            try { System.Net.ServicePointManager.SecurityProtocol = (System.Net.SecurityProtocolType)(3072 | 12288); }
+            catch (NotSupportedException) { System.Net.ServicePointManager.SecurityProtocol = (System.Net.SecurityProtocolType)3072; }
             System.Net.ServicePointManager.Expect100Continue = false;
             System.Net.ServicePointManager.DefaultConnectionLimit = 12;
 

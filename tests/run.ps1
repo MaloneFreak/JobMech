@@ -8,6 +8,8 @@
 #      in tests\suites drive the real window: first run, a whole application, the studio, PDF and Word
 #      export, memory, the tracker, settings, the native bridge and the network path.
 #   3. It is started again on a copy of tests\fixtures\v1 to check the JobMech 1 -> 2 migration.
+#   4. Things go wrong on purpose: the window is closed in the middle of typing, the key file is damaged, a restore is
+#      blocked halfway, the browser process behind the window is killed.
 # Your own data folder is never touched and nothing is sent to the internet: the AI is either the
 # built-in offline test engine or tests\fake-ai.ps1, a stand-in provider on 127.0.0.1.
 param(
@@ -177,6 +179,60 @@ try {
     $app = $null
     $problems = Log-Problems $new
     Check 'nothing was written to the error log while bringing data over' ($problems.Count -eq 0) ($problems | Select-Object -First 3 | Out-String)
+  }
+
+  # ---------------------------------------------------------------- when things go wrong
+  if (-not $Only -or 'trouble' -like "*$Only*") {
+    if ($app) { Stop-App $app | Out-Null; $app = $null }
+    Write-Host 'Trouble on purpose' -ForegroundColor Cyan
+    $data = "$work\data-trouble"
+    New-Item -ItemType Directory -Force $data | Out-Null
+    $app = Start-App $data
+    Cdp "(async()=>{const s=await import('/js/store.js'),h=await import('/js/host.js');s.state.settings.onboarded=true;s.state.settings.ai.provider='mock';await s.saveSettings();s.state.profile.fullName='Lena Brandt';await s.saveProfile();s.state.memory.story='The story so far.';await s.saveMemory();await h.secrets.set('custom','a-key-to-keep','example.com');document.querySelectorAll('.onb').forEach(x=>x.remove());return 'ok'})()" | Out-Null
+
+    # typed, and the window closed in the same moment
+    Cdp "(async()=>{const m=await import('/js/main.js'),h=await import('/js/host.js');await m.navigate('memory',{tab:'story'});const t=document.querySelector('.split-body textarea');t.value='Typed right before closing.';t.dispatchEvent(new Event('input',{bubbles:true}));h.call('app.quit');return 'bye'})()" | Out-Null
+    Check 'the window closes right after typing' ($app.WaitForExit(10000))
+    Check 'what was typed in the last moment is saved' ([IO.File]::ReadAllText("$data\memory.md").Contains('Typed right before closing.'))
+    $late = @(Get-Content "$data\logs\jobmech.log" -ErrorAction SilentlyContinue | Where-Object { $_ -match 'did not answer before closing' })
+    Check 'the page answered before the window closed' ($late.Count -eq 0)
+
+    # keys that this Windows account cannot decrypt
+    [IO.File]::WriteAllText("$data\secrets.dat", 'encrypted by somebody else')
+    $app = Start-App $data
+    $keys = Cdp "(async()=>{const h=await import('/js/host.js');const a=(await h.secrets.info('custom')).exists;await h.secrets.set('groq','a-new-key','api.groq.com');return [a,(await h.secrets.info('groq')).exists].join('|')})()"
+    $aside = @(Get-ChildItem "$data\secrets.unreadable-*.dat")
+    Check 'a key file that cannot be decrypted is put aside, not overwritten' ($keys -eq 'false|true' -and $aside.Count -eq 1 -and [IO.File]::ReadAllText($aside[0].FullName) -eq 'encrypted by somebody else') $keys
+
+    $peek = Cdp "(async()=>{const h=await import('/js/host.js');try{await h.store.read('$($aside[0].Name)');return 'readable'}catch(e){return 'refused'}})()"
+    Check 'and stays out of reach of the page' ($peek -eq 'refused') $peek
+
+    # another program holds one of the files while a backup is restored
+    New-Item -ItemType Directory -Force "$data\dev-out\other" | Out-Null
+    [IO.File]::WriteAllText("$data\dev-out\other\profile.json", '{"fullName":"Somebody Else"}')
+    [IO.File]::WriteAllText("$data\dev-out\other\memory.md", 'Another story')
+    function Fingerprint { (Get-ChildItem $data -Recurse -File -Force | Where-Object { $_.FullName -notmatch '\\(\.webview|logs|backups|dev-out)\\' } | Sort-Object FullName | ForEach-Object { $_.Name + ':' + (Get-FileHash $_.FullName).Hash }) -join "`n" }
+    $before = Fingerprint
+    $held = [IO.File]::Open("$data\settings.json", 'Open', 'Read', 'Read')
+    try { $answer = Cdp "(async()=>{const h=await import('/js/host.js');const s=await import('/js/store.js');try{await h.data.importFrom(s.state.info.dataDir+'\\dev-out\\other');return 'replaced'}catch(e){return e.message}})()" } finally { $held.Dispose() }
+    Check 'a restore that is blocked halfway says that everything is as before' ($answer -match 'everything is as it was before') $answer
+    Check 'and it is' ((Fingerprint) -eq $before) (Compare-Object ($before -split "`n") ((Fingerprint) -split "`n") | Out-String)
+
+    # the browser behind the window dies
+    $browser = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -match 'data-trouble' -and $_.CommandLine -notmatch '--type=' })
+    Check 'the browser process was found' ($browser.Count -eq 1) $browser.Count
+    foreach ($b in $browser) { Stop-Process -Id $b.ProcessId -Force }
+    Start-Sleep -Seconds 2
+    $state = Cdp-Wait "(async()=>{for(let i=0;i<200&&!window.__jobmechReady;i++)await new Promise(r=>setTimeout(r,100));const s=await import('/js/store.js');return window.__jobmechReady+'|'+s.state.profile.fullName})()"
+    Check 'when the browser process ends, the window comes back with everything in it' ($state -eq 'true|Lena Brandt' -and -not $app.HasExited) $state
+
+    # closing while the AI writes
+    Cdp "(async()=>{const s=await import('/js/store.js'),h=await import('/js/host.js');s.state.writing=true;h.call('app.quit');return 'ok'})()" | Out-Null
+    Check 'the window stays open while the AI writes' (-not $app.WaitForExit(4000))
+    $asked = Cdp "(async()=>{const b=[...document.querySelectorAll('.overlay .btn')].find(x=>x.textContent==='Close anyway');if(b)setTimeout(()=>b.click(),200);return b?'asked':'not asked'})()"
+    Check 'and asks what to do' ($asked -eq 'asked') $asked
+    Check 'Close anyway closes it' ($app.WaitForExit(10000))
+    $app = $null
   }
 }
 finally {

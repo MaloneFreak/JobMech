@@ -19,10 +19,13 @@ namespace JobMech
 {
     sealed class MainForm : Form
     {
-        private readonly WebView2 web;
+        private WebView2 web;                  // replaced when the browser process behind it ends
         private CoreWebView2Environment env;
         private readonly Services services;
         private bool printing;
+        private bool closeNow;                 // everything is saved, or the page did not answer in time
+        private System.Windows.Forms.Timer closeWait;
+        private readonly List<DateTime> restarts = new List<DateTime>();
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -46,13 +49,18 @@ namespace JobMech
             StartPosition = FormStartPosition.Manual;
             RestorePlacement();
 
+            AddBrowser();
+
+            Load += OnLoad;
+            FormClosing += OnFormClosing;
+        }
+
+        private void AddBrowser()
+        {
             web = new WebView2();
             web.Dock = DockStyle.Fill;
             web.DefaultBackgroundColor = BackColor;
             Controls.Add(web);
-
-            Load += OnLoad;
-            FormClosing += delegate { SavePlacement(); };
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -112,6 +120,38 @@ namespace JobMech
             catch { }
         }
 
+        // ---------------------------------------------------------------- closing
+
+        /// <summary>
+        /// What was typed a moment ago may still be on its way to the disk, so the page is asked first and answers with
+        /// app.closeAnswer. A page that does not answer within two seconds no longer works, and the window closes anyway.
+        /// </summary>
+        private void OnFormClosing(object sender, FormClosingEventArgs e)
+        {
+            bool page = false;
+            try { page = web != null && web.CoreWebView2 != null; } catch { }
+            if (closeNow || !page || e.CloseReason != CloseReason.UserClosing) { SavePlacement(); return; }
+            e.Cancel = true;
+            if (closeWait != null) return;           // asked already
+            closeWait = new System.Windows.Forms.Timer();
+            closeWait.Interval = 2000;
+            closeWait.Tick += delegate
+            {
+                Log.Write("WARN", "The page did not answer before closing.");
+                CloseAnswer(false);
+            };
+            closeWait.Start();
+            Emit("app.closing", null);
+        }
+
+        public void CloseAnswer(bool stay)
+        {
+            if (closeWait != null) { closeWait.Dispose(); closeWait = null; }
+            if (stay || closeNow) return;
+            closeNow = true;
+            BeginInvoke((MethodInvoker)Close);
+        }
+
         public void ApplyCaptionTheme(bool dark, Color bg, Color fg)
         {
             try
@@ -151,63 +191,103 @@ namespace JobMech
                     Close();
                     return;
                 }
-
-                string browserArgs = "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI --no-first-run";
-                if (Program.DebugPort > 0) browserArgs += " --remote-debugging-port=" + Program.DebugPort + " --remote-allow-origins=*";
-
-                Directory.CreateDirectory(Program.WebViewDir);
-                CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(browserArgs);
-                env = await CoreWebView2Environment.CreateAsync(null, Program.WebViewDir, options);
-                await web.EnsureCoreWebView2Async(env);
-
-                CoreWebView2 core = web.CoreWebView2;
-                CoreWebView2Settings st = core.Settings;
-                st.IsStatusBarEnabled = false;
-                st.AreDevToolsEnabled = Program.DevMode;
-                st.AreBrowserAcceleratorKeysEnabled = Program.DevMode;
-                st.IsPasswordAutosaveEnabled = false;
-                st.IsGeneralAutofillEnabled = false;
-                st.IsSwipeNavigationEnabled = false;
-                st.IsPinchZoomEnabled = false;
-                st.IsZoomControlEnabled = false;
-                st.AreDefaultScriptDialogsEnabled = true;
-
-                core.AddWebResourceRequestedFilter(Program.AppOrigin + "/*", CoreWebView2WebResourceContext.All);
-                core.WebResourceRequested += OnWebResourceRequested;
-                core.WebMessageReceived += OnWebMessage;
-                core.ContextMenuRequested += OnContextMenu;
-                core.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs a)
-                {
-                    a.Handled = true;
-                    services.OpenExternal(a.Uri);
-                };
-                core.NavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs a)
-                {
-                    if (!a.Uri.StartsWith(Program.AppOrigin + "/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        a.Cancel = true;
-                        if (a.IsUserInitiated) services.OpenExternal(a.Uri);
-                    }
-                };
-                core.ProcessFailed += delegate(object s, CoreWebView2ProcessFailedEventArgs a)
-                {
-                    Log.Write("WEBVIEW", "Process failed: " + a.ProcessFailedKind);
-                    if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
-                        a.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
-                    {
-                        try { core.Reload(); } catch { }
-                    }
-                };
-
-                core.Navigate(Program.AppOrigin + "/index.html");
+                await StartBrowser();
             }
-            catch (Exception ex)
+            catch (Exception ex) { StartFailed(ex); }
+        }
+
+        private void StartFailed(Exception ex)
+        {
+            Log.Write("FATAL", "WebView2 start failed: " + ex);
+            MessageBox.Show(this, Program.Say("JobMech could not start its window engine (WebView2).", "O JobMech n\u00E3o conseguiu abrir a janela (WebView2).") + "\n\n" + ex.Message,
+                "JobMech", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            closeNow = true;
+            Close();
+        }
+
+        private async Task StartBrowser()
+        {
+            string browserArgs = "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI --no-first-run";
+            if (Program.DebugPort > 0) browserArgs += " --remote-debugging-port=" + Program.DebugPort + " --remote-allow-origins=*";
+
+            Directory.CreateDirectory(Program.WebViewDir);
+            CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(browserArgs);
+            env = await CoreWebView2Environment.CreateAsync(null, Program.WebViewDir, options);
+            await web.EnsureCoreWebView2Async(env);
+
+            CoreWebView2 core = web.CoreWebView2;
+            CoreWebView2Settings st = core.Settings;
+            st.IsStatusBarEnabled = false;
+            st.AreDevToolsEnabled = Program.DevMode;
+            st.AreBrowserAcceleratorKeysEnabled = Program.DevMode;
+            st.IsPasswordAutosaveEnabled = false;
+            st.IsGeneralAutofillEnabled = false;
+            st.IsSwipeNavigationEnabled = false;
+            st.IsPinchZoomEnabled = false;
+            st.IsZoomControlEnabled = false;
+            st.AreDefaultScriptDialogsEnabled = true;
+
+            core.AddWebResourceRequestedFilter(Program.AppOrigin + "/*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += OnWebResourceRequested;
+            core.WebMessageReceived += OnWebMessage;
+            core.ContextMenuRequested += OnContextMenu;
+            core.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs a)
             {
-                Log.Write("FATAL", "WebView2 start failed: " + ex);
-                MessageBox.Show(this, Program.Say("JobMech could not start its window engine (WebView2).", "O JobMech n\u00E3o conseguiu abrir a janela (WebView2).") + "\n\n" + ex.Message,
-                    "JobMech", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Close();
+                a.Handled = true;
+                services.OpenExternal(a.Uri);
+            };
+            core.NavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs a)
+            {
+                if (!a.Uri.StartsWith(Program.AppOrigin + "/", StringComparison.OrdinalIgnoreCase))
+                {
+                    a.Cancel = true;
+                    if (a.IsUserInitiated) services.OpenExternal(a.Uri);
+                }
+            };
+            core.ProcessFailed += delegate(object s, CoreWebView2ProcessFailedEventArgs a)
+            {
+                // A page that is busy for a while comes back by itself. Reloading it would throw away what is unsaved.
+                if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                {
+                    Log.Write("WARN", "The page is not responding at the moment.");
+                    return;
+                }
+                Log.Write("WEBVIEW", "Process failed: " + a.ProcessFailedKind);
+                if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+                {
+                    try { core.Reload(); } catch { }
+                }
+                else if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                {
+                    BeginInvoke((MethodInvoker)RestartBrowser);          // not inside the event of the control that goes away
+                }
+            };
+
+            core.Navigate(Program.AppOrigin + "/index.html");
+        }
+
+        /// <summary>
+        /// The browser behind the window ended (crash, an update of Edge, the task manager). Its control is dead for good,
+        /// so a new one takes its place. After three times in five minutes something is seriously wrong.
+        /// </summary>
+        private async void RestartBrowser()
+        {
+            try
+            {
+                if (IsDisposed || closeNow) return;
+                DateTime now = DateTime.UtcNow;
+                restarts.RemoveAll(delegate(DateTime t) { return (now - t).TotalMinutes > 5; });
+                if (restarts.Count >= 3) throw new InvalidOperationException("The WebView2 browser process ended repeatedly.");
+                restarts.Add(now);
+                printing = false;
+                WebView2 old = web;
+                web = null;
+                try { Controls.Remove(old); old.Dispose(); } catch { }
+                AddBrowser();
+                await StartBrowser();
+                Log.Write("INFO", "The window engine was started again.");
             }
+            catch (Exception ex) { StartFailed(ex); }
         }
 
         // The UI is served straight from the "app" folder; nothing is fetched from the internet.
@@ -412,6 +492,11 @@ namespace JobMech
                 {
                     try { File.Delete(tmp); } catch { }
                     throw new UserException("\"" + Path.GetFileName(path) + "\" is open in another program. Close it and save again.");
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    try { File.Delete(tmp); } catch { }
+                    throw new UserException("Windows did not allow saving to that folder. Choose another one.");
                 }
 
                 Dictionary<string, object> r = new Dictionary<string, object>();

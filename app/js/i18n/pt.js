@@ -31,6 +31,13 @@ export default {
   'Welcome to JobMech 2. Your {0}{1} were carried over.': 'Boas-vindas ao JobMech 2. Seus dados foram trazidos: {0}{1}.',
   '{0} application': '{0} candidatura',
   '{0} applications': '{0} candidaturas',
+  'The last change could not be saved: ': 'Não foi possível salvar a última alteração: ',
+  'Close JobMech now?': 'Fechar o JobMech agora?',
+  'The AI is still writing your documents. What it has written so far would be lost.': 'A IA ainda está escrevendo seus documentos. O que ela já escreveu seria perdido.',
+  'Close anyway': 'Fechar mesmo assim',
+  'Keep writing': 'Continuar escrevendo',
+  'These files are damaged and could not be read: {0}. Copies are in the folder backups\\damaged. If you have a backup, you can restore it under Settings, Data and about.': 'Estes arquivos estão danificados e não puderam ser lidos: {0}. Há cópias deles na pasta backups\\damaged. Se você tem uma cópia de segurança, pode restaurá-la em Configurações, Dados e sobre.',
+  'This application could not be opened: its file is missing or damaged.': 'Não foi possível abrir esta candidatura: o arquivo dela sumiu ou está danificado.',
 
   // ui.js
   'Close': 'Fechar',
@@ -218,7 +225,6 @@ export default {
   'Writing your CV': 'Escrevendo seu currículo',
   'Writing your cover letter': 'Escrevendo sua carta de apresentação',
   'Matched to the posting, one page': 'Feita para esta vaga, em uma página',
-  'Editing': 'Revisando',
   'Your writing style': 'Seu estilo de escrita',
   'Human voice': 'Texto natural',
   'Writing your application': 'Escrevendo sua candidatura',
@@ -259,7 +265,6 @@ export default {
   'Design': 'Visual',
   'Prepare again': 'Preparar de novo',
   'Prepare me for the interview': 'Preparar para a entrevista',
-  ' Preparing': ' Preparando',
   'Your interview preparation is ready.': 'Sua preparação para a entrevista está pronta.',
   'Invited to an interview?': 'Chamaram você para uma entrevista?',
   'JobMech predicts the questions this employer is likely to ask and shows which of your real experiences answer each one. Where your material has no answer yet, it says so, so you can think it through beforehand. Nothing is invented.': 'O JobMech prevê as perguntas que esta empresa deve fazer e mostra quais das suas experiências reais respondem a cada uma. Onde o seu material ainda não tem resposta, ele avisa, para você pensar nisso antes. Nada é inventado.',
@@ -285,8 +290,6 @@ export default {
   'Not used. Only add it if it is true for you.': 'Não usada. Só acrescente se for verdade para você.',
   'Dashed keywords are not in your documents. That is fine when you do not have that skill.': 'As palavras tracejadas não estão nos seus documentos. Tudo bem, se você não tem essa habilidade.',
   'Humanize again': 'Humanizar de novo',
-  ' Editing': ' Revisando',
-  'Thinking': 'Pensando',
   'Before humanizing': 'Antes de humanizar',
   'The editor found nothing to change.': 'A revisão não encontrou nada para mudar.',
   'Your answers for this job are saved in memory.': 'Suas respostas para esta vaga estão salvas na memória.',
@@ -298,7 +301,6 @@ export default {
   'Add a text you wrote': 'Adicione um texto seu',
   'Tell the AI what to change. For example: shorten the letter to three paragraphs, or put the Power BI work first.': 'Diga à IA o que mudar. Por exemplo: encurte a carta para três parágrafos, ou comece pelo trabalho com Power BI.',
   'Apply change': 'Aplicar mudança',
-  ' Working': ' Trabalhando',
   'Rewriting': 'Reescrevendo',
   'Change applied.': 'Mudança aplicada.',
   'Make it shorter': 'Deixar mais curta',
@@ -337,7 +339,6 @@ export default {
   '{0} page': '{0} página',
   'Saved {0} files to {1}': '{0} arquivos salvos em {1}',
   'Saved {0}': '{0} foi salvo',
-  'Writing · {0} words': 'Escrevendo · {0} palavras',
   'Prepared {0} · {1}': 'Preparado em {0} · {1}',
   '{0} questions': '{0} perguntas',
   '{0} of {1} used': '{0} de {1} usadas',
@@ -349,6 +350,10 @@ export default {
   '{0} gap': '{0} lacuna',
   '{0} gaps': '{0} lacunas',
   'Both documents go back to the state "{0}" ({1}). The current version is kept in History.': 'Os dois documentos voltam para a versão "{0}" ({1}). A versão atual fica no Histórico.',
+  'The AI is still busy with the last request. Wait for it or cancel it first.': 'A IA ainda está ocupada com o pedido anterior. Espere terminar ou cancele primeiro.',
+  'Preparing the interview': 'Preparando a entrevista',
+  'Editing': 'Revisando',
+  '{0} words': '{0} palavras',
 
   // memory.js
   'Profile': 'Perfil',
@@ -409,6 +414,7 @@ export default {
   ' and found {0} gaps': ' e apareceram {0} lacunas',
   'JobMech found {0} words of running text and needs at least {1}. Headings, lists and most of a CV do not show how you write.': 'O JobMech encontrou {0} palavras de texto corrido e precisa de pelo menos {1}. Títulos, listas e a maior parte de um currículo não mostram como você escreve.',
   'Learning from {0} words, about {1} per sentence. For documents you already have, open them and choose "Humanize again" under Review.': 'Aprendendo com {0} palavras, cerca de {1} por frase. Para documentos que você já tem, abra-os e escolha "Humanizar de novo" em Revisão.',
+  'on': 'ligado',
 
   // settings.js
   'A Radar search is running. Change the language when it is done.': 'O Radar está fazendo uma busca. Mude o idioma quando ela terminar.',
@@ -844,6 +850,9 @@ export default {
   '{0} returned an empty answer. Try again or pick another model.': '{0} devolveu uma resposta vazia. Tente de novo ou escolha outro modelo.',
   '{0} did not answer after several attempts.': '{0} não respondeu depois de várias tentativas.',
   'The AI answered in a format JobMech could not read.{0} Try again, or choose a stronger model in Settings.': 'A IA respondeu em um formato que o JobMech não conseguiu ler.{0} Tente de novo ou escolha um modelo mais forte em Configurações.',
+  '{0} needs a short pause to stay within its token limit. Continuing in {1} s': '{0} precisa de uma pausa curta para respeitar o limite de tokens. Continua em {1} s',
+  '{0} is busy. Trying again in {1} s': '{0} está sobrecarregado. Nova tentativa em {1} s',
+  'The connection to {0} broke. Trying again in {1} s': 'A conexão com {0} caiu. Nova tentativa em {1} s',
 
   // pipeline.js
   'Compacting large background': 'Resumindo a sua experiência, que é longa',
@@ -987,6 +996,11 @@ export default {
   'PDF document': 'Documento PDF',
   'Word document': 'Documento do Word',
   'Choose the folder for your CV and cover letter ({0})': 'Escolha a pasta para o currículo e a carta ({0})',
+  'Replace the files?': 'Substituir os arquivos?',
+  '{0} are already in this folder.': '{0} já estão nesta pasta.',
+  '{0} is already in this folder.': '{0} já está nesta pasta.',
+  'Keep both': 'Manter os dois',
+  'Replace files': 'Substituir',
 
   // render.js
   'Your name': 'Seu nome',
@@ -1142,6 +1156,10 @@ export default {
   'That file or folder is no longer there.': 'Esse arquivo ou pasta não está mais lá.',
   'Nothing usable was found there.': 'Nada que o JobMech possa usar foi encontrado ali.',
   'The data could not be copied: {0}': 'Não foi possível copiar os dados: {0}',
+  'The data could not be replaced, so everything is as it was before: {0}': 'Não foi possível substituir os dados, então tudo ficou como estava antes: {0}',
+  'The data could not be replaced: {0} Your earlier data is in the file {1}': 'Não foi possível substituir os dados: {0} Os seus dados anteriores estão no arquivo {1}',
+  'The saved API keys cannot be read at the moment. Try again shortly.': 'As chaves de API salvas não podem ser lidas agora. Tente de novo daqui a pouco.',
+  '{0} forwards to another address, and the saved key is not sent there. Check the address in Settings.': '{0} encaminha para outro endereço, e a chave salva não é enviada para lá. Confira o endereço em Configurações.',
   'Windows did not allow reading that file or folder.': 'O Windows não permitiu ler esse arquivo ou essa pasta.',
   'No file name was given.': 'Falta o nome do arquivo.',
   'Choose where to save the file first.': 'Primeiro escolha onde salvar o arquivo.',

@@ -24,6 +24,7 @@ namespace JobMech
         private readonly Secrets secrets;
         private readonly object httpGate = new object();
         private readonly Dictionary<string, HttpWebRequest> activeHttp = new Dictionary<string, HttpWebRequest>();
+        private readonly HashSet<string> cancelledHttp = new HashSet<string>();
         private readonly HashSet<string> approvedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> approvedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> approvedSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -32,6 +33,22 @@ namespace JobMech
         {
             this.form = form;
             secrets = new Secrets(Path.Combine(Program.DataDir, "secrets.dat"));
+            RemoveLeftovers();
+        }
+
+        /// <summary>A write that was cut off (power cut) leaves its temporary file behind.</summary>
+        private static void RemoveLeftovers()
+        {
+            foreach (string dir in new string[] { Program.DataDir, Path.Combine(Program.DataDir, "applications") })
+            {
+                try
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    foreach (string f in Directory.GetFiles(dir, "*.tmp-*"))
+                        if (File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-1)) File.Delete(f);
+                }
+                catch { }
+            }
         }
 
         private static JavaScriptSerializer CreateJson()
@@ -88,6 +105,7 @@ namespace JobMech
             {
                 case "app.info": return AppInfo();
                 case "app.quit": form.BeginInvoke((MethodInvoker)delegate { form.Close(); }); return true;
+                case "app.closeAnswer": form.CloseAnswer(B(p, "stay", false)); return true;
                 case "app.reload": form.ReloadPage(); return true;
                 case "app.devtools": form.OpenDevTools(); return true;
 
@@ -154,18 +172,32 @@ namespace JobMech
             if (!full.StartsWith(Program.DataDir + "\\", StringComparison.OrdinalIgnoreCase))
                 throw new UserException("Storage path is outside the data folder.");
             if (full.StartsWith(Path.Combine(Program.DataDir, ".webview"), StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(Path.GetFileName(full), "secrets.dat", StringComparison.OrdinalIgnoreCase))
+                IsKeyFile(Path.GetFileName(full)))
                 throw new UserException("That file is managed by JobMech.");
             return full;
         }
 
-        private static void AtomicWrite(string path, byte[] bytes)
+        /// <summary>secrets.dat, and the copies of it that could not be decrypted.</summary>
+        private static bool IsKeyFile(string name)
+        {
+            return name.StartsWith("secrets.", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".dat", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// The old file stays until the new one is completely on the disk (not just in a buffer of Windows), so a crash
+        /// or a power cut leaves one of the two, never half a file.
+        /// </summary>
+        internal static void AtomicWrite(string path, byte[] bytes)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string tmp = path + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-            File.WriteAllBytes(tmp, bytes);
             try
             {
+                using (FileStream fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(bytes, 0, bytes.Length);
+                    fs.Flush(true);
+                }
                 if (File.Exists(path)) File.Replace(tmp, path, null);
                 else File.Move(tmp, path);
             }
@@ -336,7 +368,7 @@ namespace JobMech
             string first = rel.Split('/')[0].ToLowerInvariant();
             if (first == ".webview" || first == "logs" || first == "backups" || first == "dev-out") return true;
             string name = rel.Substring(rel.LastIndexOf('/') + 1).ToLowerInvariant();
-            return name == "secrets.dat" || name == "window.json" || name == ".port" ||
+            return IsKeyFile(name) || name == "window.json" || name == ".port" ||
                    name.Contains(".tmp-") || name.StartsWith(".write-test-") || name.EndsWith(".part");
         }
 
@@ -418,6 +450,8 @@ namespace JobMech
             string stage = Path.Combine(Path.GetTempPath(), "jobmech-import-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(stage);
             string otherKeys = null;
+            string safety = "";
+            bool replacing = false;
             try
             {
                 int staged = 0;
@@ -480,7 +514,6 @@ namespace JobMech
                 if (staged == 0 || !HasData(stage)) throw new UserException("Nothing usable was found there.");
 
                 // keep what is in use now, then replace it
-                string safety = "";
                 if (HasData(data))
                 {
                     string dir = Path.Combine(data, "backups");
@@ -492,6 +525,7 @@ namespace JobMech
                     Array.Sort(old);
                     for (int i = 0; i < old.Length - 5; i++) { try { File.Delete(old[i]); } catch { } }
                 }
+                replacing = true;
                 List<string> current = new List<string>();
                 CollectFiles(data, data, current);
                 foreach (string rel in current) File.Delete(Path.Combine(data, rel));
@@ -508,6 +542,7 @@ namespace JobMech
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
                     File.Copy(Path.Combine(stage, rel), dest, true);
                 }
+                replacing = false;
                 // Another copy on this PC: its saved API keys come along, as far as none is saved here
                 // under the same name. Keys of another Windows account cannot be read and are left out.
                 int keys = otherKeys != null ? secrets.AdoptFrom(otherKeys) : 0;
@@ -515,11 +550,66 @@ namespace JobMech
                 return Obj("files", incoming.Count, "safety", safety, "keys", keys);
             }
             catch (UserException) { throw; }
-            catch (IOException ex) { throw new UserException("The data could not be copied: " + ex.Message); }
-            catch (UnauthorizedAccessException) { throw new UserException("Windows did not allow reading that file or folder."); }
+            catch (Exception ex)
+            {
+                if (replacing)
+                {
+                    // half old, half new would be the worst outcome
+                    Log.Write("WARN", "Replacing the data broke off: " + ex.Message);
+                    if (PutBack(data, safety)) throw new UserException("The data could not be replaced, so everything is as it was before: " + ex.Message);
+                    throw new UserException("The data could not be replaced: " + ex.Message + " Your earlier data is in the file " + safety);
+                }
+                if (ex is IOException) throw new UserException("The data could not be copied: " + ex.Message);
+                if (ex is UnauthorizedAccessException) throw new UserException("Windows did not allow reading that file or folder.");
+                throw;
+            }
             finally
             {
                 try { Directory.Delete(stage, true); } catch { }
+            }
+        }
+
+        /// <summary>Undoes a replacement that broke off: back to what the safety copy holds.</summary>
+        private static bool PutBack(string data, string safety)
+        {
+            try
+            {
+                HashSet<string> before = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool complete = true;
+                if (safety.Length > 0)
+                {
+                    using (ZipArchive zip = ZipFile.OpenRead(safety))
+                    {
+                        foreach (ZipArchiveEntry e in zip.Entries)
+                        {
+                            string rel = e.FullName.Replace('/', '\\');
+                            before.Add(rel);
+                            string dest = Path.Combine(data, rel);
+                            try
+                            {
+                                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                                e.ExtractToFile(dest, true);
+                            }
+                            catch (Exception ex)
+                            {
+                                // usually the very file that stopped the replacement: another program holds it, so it never changed
+                                FileInfo fi = new FileInfo(dest);
+                                if (fi.Exists && fi.Length == e.Length) continue;
+                                Log.Write("WARN", "Could not put back " + rel + ": " + ex.Message);
+                                complete = false;
+                            }
+                        }
+                    }
+                }
+                List<string> now = new List<string>();
+                CollectFiles(data, data, now);
+                foreach (string rel in now) if (!before.Contains(rel)) { try { File.Delete(Path.Combine(data, rel)); } catch { complete = false; } }
+                return complete;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("WARN", "The earlier data could not be put back: " + ex.Message);
+                return false;
             }
         }
 
@@ -606,9 +696,22 @@ namespace JobMech
         private void HttpAbort(string reqId)
         {
             HttpWebRequest r = null;
-            lock (httpGate) { activeHttp.TryGetValue(reqId, out r); }
+            if (string.IsNullOrEmpty(reqId)) return;
+            lock (httpGate)
+            {
+                // also when the request is not there yet: it starts on another thread and finds its name here
+                cancelledHttp.Add(reqId);
+                activeHttp.TryGetValue(reqId, out r);
+            }
             if (r != null) { try { r.Abort(); } catch { } }
         }
+
+        private bool WasCancelled(string reqId)
+        {
+            lock (httpGate) { return cancelledHttp.Contains(reqId ?? ""); }
+        }
+
+        private static object Cancelled() { return Obj("status", 0, "aborted", true, "body", ""); }
 
         /// <summary>
         /// Runs on a worker thread. The UI never sees API keys: it references a stored secret by
@@ -646,7 +749,7 @@ namespace JobMech
             req.Timeout = timeout;
             req.ReadWriteTimeout = timeout;
             req.UserAgent = "JobMech/" + Program.AppVersion;
-            req.AllowAutoRedirect = true;
+            req.AllowAutoRedirect = secretValue == null;      // .NET would send a key in a header like x-api-key along to wherever it points
             if (uri.IsLoopback) req.Proxy = null;
             if (!stream) req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
 
@@ -671,6 +774,7 @@ namespace JobMech
             if (!string.IsNullOrEmpty(reqId)) lock (httpGate) { activeHttp[reqId] = req; }
             try
             {
+                if (WasCancelled(reqId)) return Cancelled();
                 if (body != null && method != "GET" && method != "HEAD")
                 {
                     byte[] bytes = Encoding.UTF8.GetBytes(body);
@@ -686,7 +790,7 @@ namespace JobMech
                 }
                 catch (WebException wex)
                 {
-                    if (wex.Status == WebExceptionStatus.RequestCanceled) return Obj("status", 0, "aborted", true, "body", "");
+                    if (wex.Status == WebExceptionStatus.RequestCanceled || WasCancelled(reqId)) return Cancelled();
                     resp = wex.Response as HttpWebResponse;
                     if (resp == null) throw new UserException(DescribeNetworkError(wex, uri));
                 }
@@ -694,6 +798,8 @@ namespace JobMech
                 using (resp)
                 {
                     int status = (int)resp.StatusCode;
+                    if (secretValue != null && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308))
+                        throw new UserException(uri.Host + " forwards to another address, and the saved key is not sent there. Check the address in Settings.");
                     Dictionary<string, object> h = new Dictionary<string, object>();
                     foreach (string key in resp.Headers.AllKeys) h[key.ToLowerInvariant()] = resp.Headers[key];
 
@@ -722,19 +828,17 @@ namespace JobMech
             }
             catch (WebException wex)
             {
-                if (wex.Status == WebExceptionStatus.RequestCanceled) return Obj("status", 0, "aborted", true, "body", "");
+                if (wex.Status == WebExceptionStatus.RequestCanceled || WasCancelled(reqId)) return Cancelled();
                 throw new UserException(DescribeNetworkError(wex, uri));
             }
             catch (IOException ioex)
             {
-                bool cancelled;
-                lock (httpGate) { cancelled = !activeHttp.ContainsKey(reqId ?? ""); }
-                if (cancelled) return Obj("status", 0, "aborted", true, "body", "");
+                if (WasCancelled(reqId)) return Cancelled();
                 throw new UserException("The connection to " + uri.Host + " was interrupted. " + ioex.Message);
             }
             finally
             {
-                if (!string.IsNullOrEmpty(reqId)) lock (httpGate) { activeHttp.Remove(reqId); }
+                if (!string.IsNullOrEmpty(reqId)) lock (httpGate) { activeHttp.Remove(reqId); cancelledHttp.Remove(reqId); }
             }
         }
 
@@ -886,12 +990,32 @@ namespace JobMech
             }
         }
 
+        /// <summary>
+        /// Like Load, for a caller that writes the file afterwards. Keys that cannot be decrypted here (another Windows
+        /// account, another PC) may still be readable there, so that file is put aside instead of being replaced.
+        /// </summary>
+        private Dictionary<string, object> LoadToChange()
+        {
+            if (!File.Exists(file)) return new Dictionary<string, object>();
+            byte[] cipher;
+            try { cipher = File.ReadAllBytes(file); }
+            catch (Exception) { throw new UserException("The saved API keys cannot be read at the moment. Try again shortly."); }
+            try
+            {
+                byte[] plain = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
+                Dictionary<string, object> d = Services.Json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(plain));
+                if (d != null) return d;
+            }
+            catch (Exception ex) { Log.Write("WARN", "Saved API keys could not be decrypted and were put aside: " + ex.Message); }
+            string aside = Path.Combine(Path.GetDirectoryName(file), "secrets.unreadable-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".dat");
+            if (!File.Exists(aside)) File.Move(file, aside);
+            return new Dictionary<string, object>();
+        }
+
         private void Save(Dictionary<string, object> d)
         {
             byte[] plain = Encoding.UTF8.GetBytes(Services.Json.Serialize(d));
-            byte[] cipher = ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser);
-            Directory.CreateDirectory(Path.GetDirectoryName(file));
-            File.WriteAllBytes(file, cipher);
+            Services.AtomicWrite(file, ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser));
         }
 
         public void Set(string name, string value, string host)
@@ -899,7 +1023,7 @@ namespace JobMech
             if (string.IsNullOrWhiteSpace(name)) throw new UserException("Missing key name.");
             lock (gate)
             {
-                Dictionary<string, object> d = Load();
+                Dictionary<string, object> d = LoadToChange();
                 Dictionary<string, object> entry = new Dictionary<string, object>();
                 entry["value"] = (value ?? "").Trim();
                 entry["host"] = (host ?? "").Trim().ToLowerInvariant();
@@ -912,7 +1036,8 @@ namespace JobMech
         {
             lock (gate)
             {
-                Dictionary<string, object> d = Load();
+                if (!Load().ContainsKey(name)) return;
+                Dictionary<string, object> d = LoadToChange();
                 if (d.Remove(name)) Save(d);
             }
         }
@@ -933,7 +1058,7 @@ namespace JobMech
                 }
                 catch { return 0; }
                 if (other == null) return 0;
-                Dictionary<string, object> d = Load();
+                Dictionary<string, object> d = LoadToChange();
                 int n = 0;
                 foreach (KeyValuePair<string, object> kv in other)
                 {

@@ -20,6 +20,8 @@ export const state = {
   memory: { story: '', facts: [], gaps: [] },
   sample: '',
   apps: [],
+  unreadable: [],          // files in applications\ that could not be read
+  writing: false,          // the AI is writing documents right now
   migrated: null,
 };
 
@@ -60,9 +62,13 @@ export async function init() {
   state.info = await hostApp.info();
   const hasSettings = await disk.exists('settings.json');
   if (!hasSettings) {
+    const fromV1 = (p) => p && ('setupCompleted' in p || 'aiProvider' in p || 'title' in p);
     const legacy = await disk.readJson('profile.json', null);
-    if (legacy && ('setupCompleted' in legacy || 'aiProvider' in legacy || 'title' in legacy)) {
-      state.migrated = await migrateV1(legacy);
+    if (fromV1(legacy)) state.migrated = await migrateV1(legacy);
+    else {
+      // settings.json is written last: when it is missing but the backup is there, the move broke off halfway
+      const backup = await disk.readJson('backup-v1/profile.json', null);
+      if (fromV1(backup)) state.migrated = await migrateV1(backup, { resumed: true });
     }
   }
   state.settings = merge(defaultSettings(), await disk.readJson('settings.json', {}));
@@ -339,16 +345,21 @@ async function writeIndex() {
 }
 
 async function loadIndex() {
-  const files = (await disk.list('applications')).map((f) => f.name).filter((n) => /^app_.+\.json$/.test(n));
+  const all = await disk.list('applications');
+  const files = all.filter((f) => /^app_.+\.json$/.test(f.name));
+  const saved = all.find((f) => f.name === 'index.json');
   const idx = await disk.readJson('applications/index.json', null);
-  const ids = new Set(files.map((n) => n.replace(/\.json$/, '')));
-  if (Array.isArray(idx) && idx.length === ids.size && idx.every((s) => ids.has(s.id))) {
+  const ids = new Set(files.map((f) => f.name.replace(/\.json$/, '')));
+  // The index is written after the application it describes, so a newer application means that it missed something.
+  const current = saved && files.every((f) => String(f.modified) <= String(saved.modified));
+  state.unreadable = [];
+  if (current && Array.isArray(idx) && idx.length === ids.size && idx.every((s) => ids.has(s.id))) {
     state.apps = idx;
   } else {
     const list = [];
-    for (const n of files) {
-      const a = await disk.readJson('applications/' + n, null);
-      if (a && a.id) list.push(summarize(a));
+    for (const { name } of files) {
+      const a = await disk.readJson('applications/' + name, null);
+      if (a && a.id) list.push(summarize(a)); else state.unreadable.push(name);
     }
     state.apps = list;
     await writeIndex();
@@ -402,7 +413,7 @@ function splitLanguages(s) {
   });
 }
 
-function convertApp(o, profile) {
+function convertApp(o, profile, fallbackId) {
   const lang = normalizeLang(o.docLanguage);
   const name = String(o.name || '');
   const at = name.lastIndexOf(' @ ');
@@ -420,7 +431,7 @@ function convertApp(o, profile) {
   });
   const recipient = String(cl.recipientBlock || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   return {
-    id: o.id || uid('app'), v: 2, legacy: true, createdAt: created, updatedAt: created,
+    id: o.id || fallbackId, v: 2, legacy: true, createdAt: created, updatedAt: created,
     title: (o.role || (at > 0 ? name.slice(0, at) : name) || 'Application').trim(),
     company: (o.company || (at > 0 ? name.slice(at + 3) : '')).trim(),
     location: '', country: o.countryCode || 'XX', language: lang.code, languageName: lang.code === 'other' ? lang.name : '',
@@ -445,14 +456,18 @@ function convertApp(o, profile) {
   };
 }
 
-async function migrateV1(old) {
+/**
+ * Every step can be repeated: old files are only removed after everything new is written, and settings.json, which ends
+ * the move, is written last. So a move that breaks off (power cut, full disk) is simply done again on the next start.
+ */
+async function migrateV1(old, { resumed = false } = {}) {
   const report = { apps: 0, facts: 0, key: false, photo: false };
   // keep the originals (without the API key) before touching anything
   const scrubbed = Object.assign({}, old, { apiKey: '' });
-  await disk.writeJson('backup-v1/profile.json', scrubbed);
+  if (!resumed) await disk.writeJson('backup-v1/profile.json', scrubbed);
   for (const f of ['memory.md', 'applications.json', 'photo.txt']) {
     const t = await disk.read(f);
-    if (t != null) await disk.write('backup-v1/' + f, t);
+    if (t != null && !(resumed && await disk.exists('backup-v1/' + f))) await disk.write('backup-v1/' + f, t);
   }
 
   // settings + API key (moves into the encrypted store)
@@ -469,9 +484,8 @@ async function migrateV1(old) {
     if (old.apiKey && PROVIDERS[prov].host) {
       await secrets.set(prov, old.apiKey, PROVIDERS[prov].host);
       report.key = true;
-    }
+    } else if (resumed) report.key = (await secrets.info(prov)).exists;
   }
-  await disk.writeJson('settings.json', s);
 
   // profile
   const p = defaultProfile();
@@ -481,7 +495,6 @@ async function migrateV1(old) {
   const nat = String(old.nationality || '');
   const cut = nat.indexOf('/');
   if (cut > 0) { p.nationality = nat.slice(0, cut).trim(); p.workPermit = nat.slice(cut + 1).trim(); } else p.nationality = nat.trim();
-  await disk.writeJson('profile.json', p);
   state.profile = p;
 
   // photo: data URL in a text file -> real image file
@@ -490,21 +503,18 @@ async function migrateV1(old) {
     await disk.writeBinary('photo.jpg', photoTxt.slice(photoTxt.indexOf('base64,') + 7).trim());
     report.photo = true;
   }
-  await disk.remove('photo.txt');
 
   // applications
   const oldApps = (await disk.readJson('applications.json', [])) || [];
   const converted = [];
-  for (const o of oldApps) {
+  for (const [i, o] of oldApps.entries()) {
     try {
-      const a = convertApp(o, p);
+      const a = convertApp(o, p, 'app_v1_' + (i + 1));
       await disk.writeJson(`applications/${a.id}.json`, a);
       converted.push(a);
     } catch (e) { console.error('Could not convert application', e); }
   }
   report.apps = converted.length;
-  await disk.remove('applications.json');
-  await disk.remove('.port');
 
   // memory: same content, new layout; orphan answers get their question back from the old applications
   const md = await disk.read('memory.md');
@@ -520,5 +530,9 @@ async function migrateV1(old) {
   state.memory = mem;
   report.facts = mem.facts.length;
   await disk.write('memory.md', serializeMemory());
+
+  await disk.writeJson('profile.json', p);
+  await disk.writeJson('settings.json', s);
+  for (const f of ['photo.txt', 'applications.json', '.port']) await disk.remove(f);
   return report;
 }

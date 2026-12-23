@@ -117,11 +117,14 @@ Model lists are fetched live from each provider, so nothing goes stale.
   (a USB stick, or an older copy that already keeps its data there).
 - **Backup and restore:** *Settings, Data and about* writes everything into one `.zip` and reads it back.
   Restore also accepts the `data` folder of another JobMech copy. Whatever is replaced is first saved
-  to `data\backups`.
+  to `data\backups`. If a restore cannot be finished, everything is put back as it was.
+- **Damaged files:** a file that cannot be read is copied to `data\backups\damaged` before anything can write
+  over it, and JobMech names it when it starts. Closing the window waits until the last change is saved.
 - API keys are the exception: they are encrypted for your Windows account (DPAPI) in `secrets.dat`.
   The interface never sees a key after you save it; the native host injects it into requests, and only
   for the provider host it was saved for. Keys are never part of a backup file; when you bring data
-  over from another copy's folder on the same PC and Windows account, its keys come along.
+  over from another copy's folder on the same PC and Windows account, its keys come along. A key does
+  not follow a redirect to another address either.
 - The app's own pages are served from the local `app` folder. Network traffic is limited to the
   requests to the AI engine you chose, the job sources you use in the Radar and, once a day, a question to GitHub for the number of the latest
   release (it can be switched off in Settings; nothing about you is sent, and nothing is downloaded or
@@ -167,7 +170,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1
 ```
 
 The runner builds the program into a temporary folder, starts it on an empty throw-away data folder and
-drives the real window through the debugging port. More than 540 checks in sixteen suites:
+drives the real window through the debugging port. More than 590 checks, most of them in seventeen suites:
 
 | Suite | What it covers |
 | --- | --- |
@@ -187,6 +190,10 @@ drives the real window through the debugging port. More than 540 checks in sixte
 | `14-radar` | Reading and scoring ads, set-up, all sources, keys, closed ads, the whole country, from an ad to an application |
 | `15-radar-brazil` | Ads in Portuguese, Gupy, two countries side by side, taking over a search from before there were countries |
 | `16-portuguese` | The dictionary against the code, every screen in Portuguese, dates, messages, what the AI is told |
+| `17-robustness` | Damaged files, work that is cancelled or left halfway, broken connections, two things at once, the keyboard |
+
+At the end the runner causes trouble on purpose: it closes the window in the middle of typing, damages the key
+file, blocks a restore halfway and kills the browser process behind the window.
 
 Nothing is sent to the internet and no account is needed: the AI is either the built-in offline test
 engine or `tests\fake-ai.ps1`, a stand-in for a provider, for GitHub and for the job boards listening on
