@@ -201,6 +201,7 @@ T.run('21-radar-value', async () => {
   await main.navigate('radar', { country: 'br' });
   const notes = await mod('ai/notes.js');
   const writer = { id: 'mock', model: 'mock-writer' };
+  await notes.forgetNotes();
   await host.store.writeJson('ai-models.json', { v: 1, models: { 'mock:mock-writer': { at: now(), perDay: 9 } } });
   const r1 = (await engine.search()).reader;
   eq('what is known about the model is loaded before the first ad is read', notes.noteOf(writer).perDay, 9);

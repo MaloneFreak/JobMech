@@ -27,9 +27,10 @@ export async function note(cfg, found) {
   await disk.writeJson(FILE, { v: 1, models: notes }).catch(() => {});            // only saves time, so it may fail
 }
 
-/** Forgets what is known about the models of one provider, or about all. A new key may belong to a plan with other limits. */
+/** Forgets what is known about the models of one provider: a new key may belong to a plan with other limits. Without an id, about all, as in a new installation. */
 export async function forgetNotes(id = '') {
   await loadNotes();
-  notes = id ? Object.fromEntries(Object.entries(notes).filter(([k]) => !k.startsWith(id + ':'))) : {};
-  await disk.writeJson(FILE, { v: 1, models: notes }).catch(() => {});
+  const rest = id ? Object.fromEntries(Object.entries(notes).filter(([k]) => !k.startsWith(id + ':'))) : {};
+  notes = id ? rest : null;                                  // null: the file is read again when somebody asks
+  await disk.writeJson(FILE, { v: 1, models: rest }).catch(() => {});
 }
