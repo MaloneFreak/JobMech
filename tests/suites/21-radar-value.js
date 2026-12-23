@@ -67,11 +67,19 @@ T.run('21-radar-value', async () => {
   const silent = passed(tasks);
   ok('an ad that arrives without its demands is no strong match and says so', silent.score === 59 && says(silent, 'info').includes('does not say what the job asks for'), silent);
   ok('one that ends in the middle is an excerpt too, a whole one is not', src.mended({ source: 'jsearch', text: degree.slice(0, 420) + '...' }, 'br').excerpt && ['', ', academia etc...', ' e muito mais…'].every((end) => !src.mended({ source: 'jsearch', text: degree + end }, 'br').excerpt));
+  // reported: "it is on the Radar, but I find it nowhere": a copy of the ad with the wrong town, broken off right before what it asks for
+  const longTasks = [tasks, 'Reunir as informações de suporte necessárias para os relatórios do comitê.', 'Aprender e desenvolver um conhecimento aprofundado das rotinas internas de cada área do grupo.', ...['Vitória', 'Natal', 'Palmas', 'Macapá', 'Belém', 'Manaus', 'Cuiabá'].map((t) => tasks.replaceAll('filiais', 'filiais de ' + t))].join('\n');
+  const broken = passed(longTasks + '\nAcompanhar os projetos da área e');
+  ok('a long ad that breaks off before its demands is an excerpt as well', longTasks.length > 2500 && broken.score === 59 && says(broken, 'info').includes('does not say what the job asks for') && src.mended({ source: 'jsearch', text: degree + '\nAcompanhar os projetos da área e' }, 'br').excerpt, broken);
+  ok('a stray word on a line of its own is no broken sentence', !src.mended({ source: 'jsearch', text: degree + '\nna' }, 'br').excerpt);
+  const moved = passed(degree + '\nAmbiente de trabalho:\nEscritório localizado em São Paulo (Itaim Bibi)');
+  ok('and a copy that puts the job in the wrong town is found out by its own text', moved.band === 'weak' && says(moved, 'bad').includes('The text names another town: São Paulo'), moved);
   const unsaid = passed(degree, { education: '' });
   ok('who has not said how far they have studied is told that the ad wants a degree', unsaid.band === 'strong' && says(unsaid, 'info').includes('Asks for a finished degree: say in your search how far you have studied'), unsaid);
   eq('graduates are not bothered with it', passed(degree, { education: 'superior' }).reasons.filter((r) => r.about === 'education'), []);
   table('an ad says whom it wants, or only what there is to do', [
     ['Requisitos: Excel', true], ['Realizar o levantamento de requisitos com as áreas', false], ['Cursando Administração', true], ['Experiência com auditoria', true], ['Melhorar a experiência do cliente', false], ['Conhecimentos em BPMN', true],
+    ['É necessário ter carro', true], ['Reunir as informações de suporte necessárias para o relatório', false], ['Aprender e desenvolver um conhecimento aprofundado das rotinas da área', false],
     ['Dein Profil: Erfahrung im Einkauf', true], ['Wir sind in ganz Deutschland zu Hause', false], ['You have worked with SAP', true], ['Plan and run the weekly meeting', false],
   ], (t) => text.namesDemands(t));
 
@@ -118,7 +126,7 @@ T.run('21-radar-value', async () => {
     ['Modelo de trabalho: híbrido, três dias no escritório', 'hybrid'], ['3 dias presenciais por semana', 'hybrid'], ['You come to the office twice a week', 'hybrid'], ['Wir arbeiten hybrid, zwei Tage im Büro', 'hybrid'], ['100% presencial em Contagem', 'onsite'], ['Modalidade: Presencial;', 'onsite'], ['Trabalho 100% remoto', 'remote'],
     ['Modelo híbrido ou remoto, você escolhe', ''], ['Experiência com nuvem híbrida (AWS e Azure)', ''], ['A entrevista é presencial, no escritório, 1 vez', ''], ['Vale-transporte para os dias presenciais', '']], (s) => (cond.modeInText(s) || { mode: '' }).mode);
   table('where it is done', [
-    ['Local de trabalho: Contagem - MG', 'Contagem'], ['Vaga para atuar em Betim', 'Betim'], ['Barra da Tijuca, Rio de Janeiro - RJ (100% presencial)', 'Rio de Janeiro'], ['Temos clientes em Recife e em Salvador.', '']], (s) => { const r = cond.townInText(s, 'br'); return r ? r.towns[0].name : ''; });
+    ['Local de trabalho: Contagem - MG', 'Contagem'], ['Vaga para atuar em Betim', 'Betim'], ['Escritório localizado em Recife', 'Recife'], ['Residir em Betim ou região', 'Betim'], ['Office located in Curitiba', 'Curitiba'], ['Barra da Tijuca, Rio de Janeiro - RJ (100% presencial)', 'Rio de Janeiro'], ['Temos clientes em Recife e em Salvador.', '']], (s) => { const r = cond.townInText(s, 'br'); return r ? r.towns[0].name : ''; });
   table('whether it is the work somebody wants to avoid', [
     ['Prospecção de novos clientes.\nMetas de vendas mensais.', 'vendas', true], ['Venda de consórcios por telefone.\nCaptação de clientes.', 'vendas', true], ['Apoiar o time de vendas com relatórios.\nConferir a comissão de vendedores.', 'vendas', false],
     ['Atuar em call center com atendimento receptivo.', 'telemarketing', true], ['Atendimento telefônico a fornecedores.', 'telemarketing', false], ['Horário: das 22h às 6h.', 'turno da noite', true], ['Horário: das 8h às 17h.', 'turno da noite', false], ['Aceitamos estudantes da faculdade do turno da noite.', 'turno da noite', false]], (s, w) => !!cond.workInText(s, w));

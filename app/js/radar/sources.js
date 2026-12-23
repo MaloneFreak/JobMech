@@ -338,9 +338,10 @@ async function adzuna({ profile, days, signal, onProgress, spend }) {
   return { jobs: [...jobs.values()], note: allowed < calls.length ? tr('Today\'s requests are used up.') : '' };
 }
 
-const CUT_OFF = /(?<!(?:etc|usw|mais|mehr|more)\s*)(?:…|(?<!\.)\.{3})\s*(?:\p{L}+(?: \p{L}+)?)?$/u;
+// "... Ver mais", or a last sentence that breaks off: "Learn and", "conhecimento em"
+const CUT_OFF = /(?<!(?:etc|usw|mais|mehr|more)\s*)(?:…|(?<!\.)\.{3})\s*(?:\p{L}+(?: \p{L}+)?)?$|[^\n]{12}\p{L},? (?:e|ou|de|d[aeo]s?|em|n[ao]s?|com|para|por|que|um|uma|and|or|of|the|to|in|with|for|und|oder|mit|von|der|die|für)$/u;
 /** An advert as JSearch passes it on: some come with their lines run together, others are only the first lines of the page they were taken from. */
-const passedOn = (text, country) => { const t = country === 'br' ? unglue(text) : text; return { text: t, excerpt: CUT_OFF.test(t) || (t.length < 2500 && !namesDemands(t)) }; };
+const passedOn = (text, country) => { const t = country === 'br' ? unglue(text) : text; return { text: t, excerpt: CUT_OFF.test(t.trim()) || !namesDemands(t) }; };
 /** A stored advert as it would be read today. */
 export const mended = (j, country) => (j.source === 'jsearch' && j.text ? { ...j, ...passedOn(j.text, country) } : j);
 

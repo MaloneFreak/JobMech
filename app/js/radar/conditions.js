@@ -46,7 +46,7 @@ export function modeInText(text) {
 // "Local de trabalho: Nova Lima - MG", "Arbeitsort: Hamburg"
 export const PLACE_LINE = /(?<!\p{L})(?:local(?:iza[cç][aã]o)?(?: d[aeo] (?:trabalho|vaga|atua[cç][aã]o))?|cidade|endere[cç]o(?: d[aeo] trabalho)?|arbeitsort|einsatzort|dienstort|standort|(?:work )?location)\s*[:–-]\s*([^\n;•]{3,120})/giu;
 // "100% presencial em São Paulo", "Vaga para atuar em Recife", "hybrid in Berlin"
-const WORK_IN = /(?:presencia(?:l|is|lmente)|h[ií]brid[oa]|on[- ]?site|hybrid|based|escrit[oó]rio(?: central)?|atuar|atua[cç][aã]o|trabalhar|lota[cç][aã]o|residir|b[uü]ro)[^.\n]{0,24}?\s(?:em|in|na cidade de|no munic[ií]pio de|na unidade de|at)\s+(?:nosso escrit[oó]rio (?:em|de) |our office in )?(\p{Lu}[^\n.;]{2,60})/gu;
+const WORK_IN = /(?:[Pp]resencia(?:l|is|lmente)|[Hh][ií]brid[oa]|[Oo]n[- ]?site|[Hh]ybrid|[Bb]ased|[Ee]scrit[oó]rio(?: central)?|[Oo]ffice located|[Aa]tuar|[Aa]tua[cç][aã]o|[Tt]rabalhar|[Ll]ota[cç][aã]o|[Rr]esidir|[Bb][uü]ro)[^.\n]{0,24}?\s(?:em|in|na cidade de|no munic[ií]pio de|na unidade de|at)\s+(?:nosso escrit[oó]rio (?:em|de) |our office in )?(\p{Lu}[^\n.;]{2,60})/gu;
 
 const MODE_WORD = /presencial|h[ií]brid[oa]|on[- ]?site|hybrid/i;
 
