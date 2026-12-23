@@ -370,7 +370,8 @@ T.run('21-radar-value', async () => {
   $('#radar-reader .switch input').click();
   feed();
   byText('.actionbar .btn', 'Save and search').click();
-  await waitFor(() => !$('#radar-reader') && radar.profile.course === 'Ciências Contábeis' && !radar.running);
+  // The form is gone a moment before its search begins. Saving clears the time of the last search, so this waits for the end of the new one.
+  await waitFor(() => !$('#radar-reader') && radar.profile.course === 'Ciências Contábeis' && radar.profile.run.last && !radar.running);
   eq('everything is saved', [radar.profile.lacks, radar.profile.course, radar.profile.reader], [['CNH', 'SQL avançado', 'CRC'], 'Ciências Contábeis', false]);
   eq('a search in another country starts with what is about the person', [engine.starter('de').lacks, engine.starter('de').reader], [['CNH', 'SQL avançado', 'CRC'], false]);
 
