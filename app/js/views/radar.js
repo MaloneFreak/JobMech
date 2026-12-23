@@ -8,6 +8,7 @@ import { SOURCES } from '../radar/sources.js';
 import { typeLabel } from '../radar/profile.js';
 import { COUNTRIES, CODES, countryOf } from '../radar/countries.js';
 import { STRONG } from '../radar/match.js';
+import { fold } from '../radar/text.js';
 import { setupView, editView } from './radar-setup.js';
 import { tr, locale } from '../i18n.js';
 
@@ -77,6 +78,7 @@ export async function mount$(root, params, shell) {
   // ------------------------------------------------------------------ one advert
   const mark = { good: ['check', 'met'], warn: ['alert', 'partial'], bad: ['x', 'missing'], info: ['info', 'open'] };
   const linkBtn = (source, url) => h('button.linklike', { onclick: () => hostApp.openExternal(url) }, nameOf(source));
+  const MODES = { remote: tr('Remote'), hybrid: tr('Hybrid'), onsite: tr('On site') };
 
   function card(j) {
     const v = j.verdict;
@@ -97,12 +99,14 @@ export async function mount$(root, params, shell) {
         h('div.row-top',
           h('div.grow',
             h('div.h2.selectable', j.title),
-            h('div.small.soft.mt-4.selectable', facts)),
+            h('div.small.soft.mt-4.selectable', facts),
+            v.is ? h('div.readby.small.mt-4', { title: tr`What the work is, as ${v.by} read it` }, ic('sparkles', 13), h('span.selectable', v.is)) : null),
           since && j.foundAt > since ? h('span.chip.chip-accent', tr('New')) : null,
           app ? h('span.chip.chip-ok', tr`Application: ${statusOf(app.status).label.toLowerCase()}`) : null,
           j.closed ? h('span.chip.chip-bad', tr('No longer online')) : engine.maybeClosed(j) ? h('span.chip.chip-warn', tr('May be closed')) : null),
         h('div.row.wrap.mt-8.gap-4',
           v.near && !(j.place || '').includes(v.near.replace(/ - [A-Z]{2}$/, '')) ? h('span.chip', ic('pin', 12), v.near) : null,
+          v.mode && !fold(j.place).includes(fold(MODES[v.mode])) ? h('span.chip', MODES[v.mode]) : null,
           kinds.map((k) => h('span.chip', typeLabel(k, land.code))),
           j.salary ? h('span.chip', j.salary) : null,
           j.posted ? h('span.chip', ic('clock', 12), relTime(j.posted)) : null,
@@ -127,6 +131,17 @@ export async function mount$(root, params, shell) {
   // ------------------------------------------------------------------ status line and report
   const status = h('div.card.radar-status');
   let keyHint = null;          // sources that only lack a key
+
+  /** What the AI engine made of the ads, or why it could not read them. null when there is nothing to tell. */
+  function readLine(x) {
+    const settings = h('button.linklike', { onclick: () => shell.navigate('settings', { tab: 'ai' }) }, tr('Open Settings'));
+    if (x.lack) return h('div.small.soft.mt-8', { id: 'radar-read' }, `${x.lack} `, tr('Until then, fixed rules alone decide the order. '), settings);
+    if (!x.n && !x.error && !x.left) return null;
+    return h('div.small.soft.mt-8', { id: 'radar-read' },
+      x.n ? tr`${x.by} read ${plural(x.n, '{0} ad', '{0} ads')} and set the order: ${x.strong} fit well, ${x.maybe} in part, ${x.weak} hardly.` + ' ' : '',
+      x.error ? h('b', (x.n ? tr`${x.by} could not read the others, so fixed rules decide their place. ${x.error}` : tr`${x.by} could not read the ads, so fixed rules alone decide the order. ${x.error}`) + ' ') : null,
+      !x.left || x.error ? null : x.full ? tr`${x.by} reads no more than ${x.full} ads a day. The rest follow tomorrow.` : plural(x.left, '{0} more ad waits for the next search.', '{0} more ads wait for the next search.'));
+  }
 
   function drawStatus() {
     const p = radar.profile;
@@ -153,6 +168,7 @@ export async function mount$(root, params, shell) {
         lines.push(h('div.small.soft.mt-8', left.length ? tr`Left out: ${left.join(', ')}.` : tr('Nothing was left out.'),
           r.unread ? ' ' + plural(r.unread, '{0} more ad waits for the next search.', '{0} more ads wait for the next search.') : ''));
       }
+      if (p.reader && r.reader) lines.push(readLine(r.reader));
     } else lines.push(h('div.row', ic('info', 16), h('div.small', tr('No search has run yet.'))));
     if (keyHint && keyHint.length) {
       lines.push(h('div.small.soft.mt-8', keyHint.length === 1 ? tr`${SOURCES[keyHint[0].id].name} would find more ads and needs a free key. ` : tr`${keyHint.map((s) => SOURCES[s.id].name).join(tr(' and '))} would find more ads and need a free key. `,
@@ -203,7 +219,9 @@ export async function mount$(root, params, shell) {
     const list = ui.tab === 'open' ? (ui.weak ? [...open, ...weak] : open) : engine.listJobs(ui.tab);
     mount(listEl, list.length ? list.slice(0, ui.shown).map(card) : empty(),
       list.length > ui.shown ? h('button.btn', { onclick: () => { ui.shown += PAGE; draw(); } }, tr`Show ${Math.min(PAGE, list.length - ui.shown)} more`) : null,
-      ui.tab === 'open' && list.length ? h('div.tiny.muted.center', tr`Scores are calculated on this computer from your search. ${STRONG} or more is a strong match.`) : null);
+      ui.tab === 'open' && list.length ? h('div.tiny.muted.center', list.some((j) => j.verdict.by)
+        ? tr`Where your AI engine has read the ad, the score rests on what it found, otherwise on fixed rules. ${STRONG} or more is a strong match.`
+        : tr`Scores are calculated on this computer from your search. ${STRONG} or more is a strong match.`) : null);
     scroller.scrollTop = top;
   }
 

@@ -5,27 +5,17 @@ import { state } from '../store.js';
 import { readiness } from '../ai/client.js';
 import { proposeSearch } from '../ai/pipeline.js';
 import { radar } from './engine.js';
+import { liked } from './reader.js';
 import { countryOf } from './countries.js';
 import { gradeLabel } from './grades.js';
 import { typeLabel, normalizeProfile, fromDetails, fillIn } from './profile.js';
 import { findTown, townLabel } from './places.js';
 import { geocode } from './sources.js';
-import { fold, cleanTitle, escapeRe } from './text.js';
+import { fold, escapeRe } from './text.js';
 import { tr } from '../i18n.js';
 
-/**
- * Titles of the jobs the user went for in a country, the latest first: applications and saved ads. What somebody does
- * says as much as a CV about what they want. Applications in other countries count only when there is nothing else.
- */
-export function wentFor(country, max = 12) {
-  const { market } = countryOf(country);
-  const apps = (only) => state.apps.filter((a) => !only || a.country === market).map((a) => ({ title: a.title, at: a.createdAt }));
-  const saved = radar.all[country].jobs.filter((j) => j.status === 'saved' && !j.appId).map((j) => ({ title: j.title, at: j.foundAt }));
-  const here = [...apps(true), ...saved];
-  const seen = new Set([fold(tr('Untitled application'))]);
-  return (here.length ? here : apps(false)).sort((a, b) => String(b.at).localeCompare(String(a.at))).map((x) => cleanTitle(x.title))
-    .filter((t) => { const k = fold(t); if (!k || seen.has(k)) return false; seen.add(k); return true; }).slice(0, max);
-}
+/** Titles of the jobs the user went for in a country, the latest first. */
+export const wentFor = (country) => liked(radar.all[country]);
 
 /**
  * Takes out of a proposal what the memory speaks against: skills it lists as a known gap, unless the CV or a confirmed

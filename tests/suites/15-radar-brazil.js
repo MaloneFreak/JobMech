@@ -102,7 +102,10 @@ T.run('15-radar-brazil', async () => {
   btn('Continue').click();
   ok('the AI completes the search', await waitFor(() => /Is this right/.test(view())));
   const chips = (section) => $$(`#radar-${section} .gapchip`).map((c) => c.textContent);
-  eq('with Portuguese names for the job, and what Germany already knows about the person', [chips('job'), chips('you'), $$('[aria-label="Language"]').map((s) => s.value)], [['Enfermeira', 'Enfermeiro', 'Enfermeiro assistencial', 'Registered nurse'], ['Excel', 'Curativos'], ['de', 'pt', 'en', 'es']]);
+  /** The entries of one field, by its name. */
+  const entries = (label) => $$('.gapchip', $(`[aria-label="${label}"]`).parentElement).map((c) => c.textContent);
+  eq('with Portuguese names for the job, and what Germany already knows about the person', [chips('job'), entries('Skills'), $$('[aria-label="Language"]').map((s) => s.value)], [['Enfermeira', 'Enfermeiro', 'Enfermeiro assistencial', 'Registered nurse'], ['Excel', 'Curativos'], ['de', 'pt', 'en', 'es']]);
+  eq('with the course she takes and what she does not have', [$('[aria-label="Course"]').value, entries('What you do not have')], ['Enfermagem', ['CNH']]);
   const ask = requests.filter((r) => r.task === 'search').pop();
   ok('the AI is asked about Brazil', /job search in Brazil/.test(ask.system) && /Brazilian job boards/.test(ask.user) && /"education"/.test(ask.user) && !/German/.test(ask.system + ask.user.split('TASK')[1]), ask.user.split('TASK')[1]);
   eq('the form asks what matters there', [$('[aria-label="Education"]').value, /reserved for people with disabilities/.test(view()), /visa or work permit/.test(view()), /Arbeitsagentur/.test(view()), /Gupy/.test(view())], ['superior', true, false, false, true]);

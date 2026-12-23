@@ -7,6 +7,7 @@ import { isoDate, sleep } from '../util.js';
 import { FILE, loadSearches, saveSearches, defaultProfile, normalizeProfile, missing, keyInfo, removeKey } from './profile.js';
 import { CODES, countryOf } from './countries.js';
 import { judge, OUT_TEXT, RULES, ageDays } from './match.js';
+import { verdictOf, readKey, secondLook } from './reader.js';
 import { fold, cleanTitle, htmlToText } from './text.js';
 import { findTown, townLabel, readPlace, distanceKm } from './places.js';
 import { READ, SOURCES, details, geocode, pool } from './sources.js';
@@ -59,11 +60,15 @@ export async function load() {
     R.jobs = f && Array.isArray(f.jobs) ? f.jobs.filter((j) => j && j.id && j.title && j.verdict) : [];
     R.seen = f && f.seen && typeof f.seen === 'object' ? f.seen : {};
     R.queue = f && Array.isArray(f.queue) ? f.queue.filter((j) => j && j.id && j.detail) : [];
+    if (f && f.rules !== RULES) forget(R);
     if (R.jobs.length && ((f.lang || 'en') !== uiLang() || f.rules !== RULES)) rejudge(R);        // the reasons are sentences: write them in today's language, by today's rules
   }));
   radar.ready = true;
   emit('jobs');
 }
+
+/** What was left out gets another chance: the next search asks for everything again. */
+function forget(R) { R.profile.run.last = ''; R.profile.run.ok = {}; R.seen = {}; R.queue = []; }
 
 const saveJobs = (R = here()) => disk.writeJson(jobsFile(R.country), { v: 1, lang: uiLang(), rules: RULES, jobs: R.jobs, seen: R.seen, queue: R.queue });
 export async function saveRun() { await saveSearches({ country: radar.country, usage: radar.usage, searches: Object.fromEntries(CODES.map((c) => [c, all[c].profile])) }); }
@@ -80,11 +85,11 @@ export async function switchCountry(country) {
 export function starter(country) {
   const from = active().map((c) => all[c].profile)[0];
   if (!from) return normalizeProfile(all[country].profile);
-  const { languages, skills, years, levels } = from;
-  return normalizeProfile({ ...defaultProfile(country), languages, skills, years, levels, sources: { adzunaId: from.sources.adzunaId } });
+  const { languages, skills, lacks, years, levels, reader } = from;
+  return normalizeProfile({ ...defaultProfile(country), languages, skills, lacks, years, levels, reader, sources: { adzunaId: from.sources.adzunaId } });
 }
 
-const criteria = (p) => JSON.stringify([p.titles, p.also, p.levels, p.types, p.places.map((x) => [x.name, x.km]), p.anywhere, p.remote, p.languages, p.skills, p.years, p.maxHours, p.needsVisa, p.education, p.pcd, p.never, p.sources, p.follow]);
+const criteria = (p) => JSON.stringify([p.titles, p.also, p.levels, p.types, p.places.map((x) => [x.name, x.km]), p.anywhere, p.remote, p.languages, p.skills, p.lacks, p.years, p.maxHours, p.needsVisa, p.education, p.course, p.pcd, p.never, p.sources, p.follow]);
 
 /**
  * Stores a changed search profile. Places get their coordinates, everything already found is judged again, and what had
@@ -106,10 +111,11 @@ export async function updateProfile(next) {
   await halt(R.country);
   p.run = R.profile.run;
   const changed = !R.profile.run.last || criteria(p) !== criteria(R.profile);
-  if (changed) { p.run.last = ''; p.run.ok = {}; R.seen = {}; R.queue = []; }
+  const reread = readKey(p) !== readKey(R.profile);                 // the user's own words count for the AI alone
   R.profile = p;
+  if (changed) forget(R);
   for (const c of CODES) all[c].profile.sources.adzunaId = p.sources.adzunaId;      // one account for all countries
-  if (changed) rejudge(R);
+  if (changed || reread) rejudge(R);
   await saveRun();
   await saveJobs(R);
   emit('jobs');
@@ -125,7 +131,8 @@ async function halt(country) {
 }
 
 function rejudge(R) {
-  R.jobs = R.jobs.map((j) => ({ ...j, verdict: judge(j, R.profile) })).filter((j) => !j.verdict.out || kept(j) || j.status === 'hidden');
+  const key = readKey(R.profile);
+  R.jobs = R.jobs.map((j) => ({ ...j, verdict: verdictOf(j, R.profile, key) })).filter((j) => !j.verdict.out || kept(j) || j.status === 'hidden');
 }
 
 const kept = (j) => j.status === 'saved' || !!j.appId;
@@ -219,11 +226,11 @@ export async function activeSources(p = radar.profile) {
 function meter() {
   const today = isoDate();
   const { usage } = radar;
-  for (const id of ['adzuna', 'jsearch']) {
+  for (const id of ['adzuna', 'jsearch', 'reader']) {
     usage[id] = Object.fromEntries(Object.entries(usage[id] || {}).filter(([d]) => d.slice(0, 7) === today.slice(0, 7)));
   }
   return {
-    /** Books up to `want` requests against the daily and monthly limit of a free plan and returns how many are left to use. */
+    /** Books up to `want` requests against a daily and a monthly limit, such as that of a free plan, and returns how many are left to use. */
     spend(id, want, perDay, perMonth = Infinity) {
       const used = usage[id][today] || 0;
       const month = Object.values(usage[id]).reduce((a, b) => a + b, 0);
@@ -255,11 +262,13 @@ function merge(list, job, country) {
   if (!twin) { list.push(job); return true; }
   const link = { source: job.source, url: job.url };
   if (twin.excerpt && !job.excerpt) {
-    const old = { source: twin.source, url: twin.url };
-    Object.assign(twin, { ...job, id: twin.id, foundAt: twin.foundAt, status: twin.status, appId: twin.appId, ids: [...(twin.ids || []), job.id], more: [...(twin.more || []), old] });
+    const { id, foundAt, status, appId, salary, until, source, url, ids = [], more = [] } = twin;
+    for (const k of Object.keys(twin)) delete twin[k];                 // nothing of the excerpt stays, neither its limits nor what the AI made of it
+    Object.assign(twin, { ...job, id, foundAt, status, appId, salary: job.salary || salary, until: job.until || until, ids: [...ids, job.id], more: [...more, { source, url }] });
   } else {
     twin.ids = [...new Set([...(twin.ids || []), job.id])];
     if (!(twin.kinds || []).length) twin.kinds = job.kinds;
+    if (!twin.mode && !twin.remote) { twin.mode = job.mode; twin.remote = job.remote; }
     twin.salary = twin.salary || job.salary;
     twin.until = twin.until || job.until;
     if (twin.source !== job.source && !(twin.more || []).some((m) => m.source === job.source)) twin.more = [...(twin.more || []), link];
@@ -380,9 +389,7 @@ async function run(signal, R, { boards } = {}) {
     if (v.out) { leave(job, v.out); continue; }
     const { html, gone, ...rest } = job;
     const entry = { ...rest, title: cleanTitle(job.title), text: String(job.text || '').slice(0, MAX_TEXT), foundAt: started, checkedAt: started, status: 'new', appId: '', closed: false, more: [], ids: [], verdict: v };
-    const line = report.sources.find((s) => s.id === job.source);
-    if (merge(R.jobs, entry, R.country)) { if (v.band !== 'weak') { report.added++; if (line) line.kept++; } }
-    else { const twin = R.jobs.find((x) => x.id === job.id || (x.ids || []).includes(job.id)); if (twin) twin.verdict = judge(twin, p); }
+    if (!merge(R.jobs, entry, R.country)) { const twin = R.jobs.find((x) => x.id === job.id || (x.ids || []).includes(job.id)); if (twin) twin.verdict = verdictOf(twin, p); }
   }
 
   // 5. adverts that went offline leave the list; a saved one stays and says so
@@ -396,14 +403,22 @@ async function run(signal, R, { boards } = {}) {
   report.closed = R.jobs.filter((j) => j.closed && !kept(j)).length;
   const over = tidy(R);
   if (over) report.left.full = over;
-  report.added = R.jobs.filter((j) => j.foundAt === started && j.verdict.band !== 'weak').length;
-
   for (const s of report.sources) if (s.ok) p.run.ok[s.id] = started;
   p.run.last = started;
   p.run.report = report;
-  await saveJobs(R);
-  await saveRun();
-  emit('jobs');
+  const show = async () => {
+    const fresh = R.jobs.filter((j) => j.foundAt === started && j.verdict.band !== 'weak');
+    report.added = fresh.length;
+    for (const s of report.sources) s.kept = fresh.filter((j) => j.source === s.id).length;
+    await saveJobs(R);
+    await saveRun();
+    emit('jobs');
+  };
+  await show();
+
+  // 6. the user's AI engine reads the best ones. The list is on the screen by now; it changes once more, when all is read.
+  report.reader = await secondLook(R, { signal, spend, step, save: () => saveJobs(R) });
+  if (report.reader) await show();
   return report;
 }
 

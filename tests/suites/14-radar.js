@@ -82,8 +82,11 @@ T.run('14-radar', async () => {
   btn('Continue').click();
   ok('the AI completes the search and the user gets to check it', await waitFor(() => /Is this right/.test(view())));
   const chips = (section) => $$(`#radar-${section} .gapchip`).map((c) => c.textContent);
+  /** The entries of one field, by its name. */
+  const entries = (label) => $$('.gapchip', $(`[aria-label="${label}"]`).parentElement).map((c) => c.textContent);
   eq('the jobs stay as entered and get their other names', chips('job'), ['Controlling', 'Buchhaltung', 'Controller', 'Finanzanalyst', 'Reporting', 'Accounting']);
-  eq('skills come from the background, each one once', chips('you'), ['Excel', 'Power BI', 'SQL', 'DATEV']);
+  eq('skills come from the background, each one once', entries('Skills'), ['Excel', 'Power BI', 'SQL', 'DATEV']);
+  eq('and so does what is missing, but never something that is there', entries('What you do not have'), ['Führerschein']);
   eq('unwanted words come along', chips('never'), ['Vertrieb']);
   const asks = requests.filter((r) => r.task === 'search');
   ok('the AI was asked once and told what the user entered', asks.length === 1 && JSON.stringify(asks[0]).includes('Atlantis'), asks.length);
@@ -156,7 +159,7 @@ T.run('14-radar', async () => {
   ok('the AI was told the wish', requests.length === 1 && /No night shifts/.test(requests[0].user) && /Jobs: Controlling, Buchhaltung/.test(requests[0].user), requests.length);
   eq('the jobs stay, and what was typed in the meantime too', [chips('job').slice(0, 2), $('#radar-you input[max="60"]').value], [['Controlling', 'Buchhaltung'], '15']);
   btn('Undo', cardOf()).click();
-  eq('Undo takes it back', [chips('you'), /Filled in/.test(cardOf().textContent)], [['SQL', 'DATEV'], false]);
+  eq('Undo takes it back', [entries('Skills'), /Filled in/.test(cardOf().textContent)], [['SQL', 'DATEV'], false]);
   btn('Propose everything anew', cardOf()).click();
   ok('proposed anew, the jobs come from the background', await waitFor(() => /Taken out: Buchhaltung/.test(cardOf().textContent)) && chips('job')[1] === 'Financial analyst', cardOf().textContent);
   eq('the place stays', $('[aria-label="Place"]').value, 'Hamburg');

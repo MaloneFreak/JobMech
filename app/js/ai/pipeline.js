@@ -3,14 +3,14 @@
 // and adapts automatically when a provider reports a tight token limit.
 import { chat, chatJson, AiError, activeConfig, learnedLimitFor, learnModel, noteLimit } from './client.js';
 import { budgetFor, cleanJobText, cleanStoryText, compactMemory, estimateTokens, hashText, splitStoryChunks } from './context.js';
-import { analysisPrompt, cvPrompt, letterPrompt, humanizePrompt, refinePrompt, tidyPrompt, interviewPrompt, messagePrompt, digestPrompt, searchPrompt, checkPrompt, shortLetterNote, compactCv, sampleBlock } from './prompts.js';
+import { analysisPrompt, cvPrompt, letterPrompt, humanizePrompt, refinePrompt, tidyPrompt, interviewPrompt, messagePrompt, digestPrompt, searchPrompt, matchPrompt, checkPrompt, shortLetterNote, compactCv, sampleBlock } from './prompts.js';
 import { store as disk } from '../host.js';
 import { state, activeSample, memoryForAi, loadUnfinished, saveUnfinished, dropUnfinished } from '../store.js';
 import { country } from '../countries.js';
 import { normalizeLang } from '../doclang.js';
 import { sanitize, sanitizeDocs, textFields, claimFields, sourcesFor } from '../humanizer.js';
 import { checkFacts, anchorsOf, languageOf, splitGaps, answersAsMaterial, FACT_KINDS } from '../facts.js';
-import { fold } from '../radar/text.js';
+import { fold, essence } from '../radar/text.js';
 import { styleExcerpt, styleStats } from '../style.js';
 import { deepSet, deepGet, clone, words } from '../util.js';
 import { tr } from '../i18n.js';
@@ -187,6 +187,29 @@ export async function proposeSearch(wishes, opts = {}) {
       ...p, temperature: 0.2, effort: 'low', expectedOut: 800, task: 'search',
       signal: opts.signal, onDelta: opts.onDelta, onStatus: opts.onStatus,
       validate: (o) => Array.isArray(o.titles),
+    });
+  }, opts);
+}
+
+/**
+ * Reads a handful of adverts for the Radar with the user's background in mind. `ads`: [{ head, text }]; the other
+ * fields as in matchPrompt. Returns the raw answer: { limits, ads: [{ n, is, task, work, against, for }] }.
+ */
+export async function matchAds(ads, opts = {}) {
+  return runBudgeted('match', ({ budget, scale, digest }) => {
+    const wishes = cleanJobText(opts.wishes || '', 450);
+    const fixed = 1350 + estimateTokens([wishes, opts.search, ...(opts.liked || []), ...(opts.hidden || []), ...ads.map((a) => a.head)].join('\n'));
+    const room = Math.max(900, Math.floor((budget.maxInput - fixed) * scale));
+    const maxTokens = Math.max(400, Math.min(1500, Math.floor(room * 0.35)));
+    const each = Math.max(200, Math.min(800, Math.floor((room - maxTokens) / ads.length)));
+    const p = matchPrompt({
+      ...opts, wishes, memory: memoryInput('match', { jobText: [opts.search, wishes].join('\n'), maxTokens, digest }),
+      ads: ads.map((a) => ({ head: a.head, text: essence(a.text, each, estimateTokens) })),
+    });
+    return chatJson({
+      ...p, temperature: 0.1, effort: 'low', expectedOut: 300 + 210 * ads.length, task: 'match',
+      signal: opts.signal, onStatus: opts.onStatus,
+      validate: (o) => Array.isArray(o.ads) && o.ads.some((x) => x && typeof x === 'object'),
     });
   }, opts);
 }
