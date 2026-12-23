@@ -92,16 +92,18 @@ Then your AI engine reads the best of these ads, and it knows your wishes, your 
 work really is, how close that is to what you want and what speaks against it, and this decides the order. Every reason
 it gives has to quote the ad; one that does not is thrown away, and sums are compared by JobMech, not by the AI. One
 request covers five ads. A search reads up to 24 ads and a day up to 72; it is half as many with OpenRouter's free
-models, with a small token limit or with a model on your own computer. An ad is read once and again only when you
-change your search. Without an AI engine, or with the switch under *Edit search* turned off, the rules decide alone.
+models, with a small token limit or with a model on your own computer. Once a provider has said how many requests a day
+it allows, reading takes no more than a quarter of them, so that the rest is there for your applications. An ad is read
+once and again only when you change your search. Without an AI engine, or with the switch under *Edit search* turned off,
+the rules decide alone.
 
 Every reason quotes the sentence it comes from, and the report says how many ads were left out and why.
 
 You say which career levels you want: entry level, experienced, senior, or lead. An ad whose title names
 another one ("SR", "Pleno", "II", "Teamleiter") is left out. If only its text does, or if it insists on
-something you do not have, such as a finished degree, or pays less than you ask for, it moves to the weaker matches, which stay folded away
-until you ask for them. A search from an older version gets its levels from what you wrote and from your years
-of experience; you can change them under *Edit search*.
+something you do not have, such as a finished degree, or pays less than you ask for, it moves to the weaker matches,
+which stay folded away until you ask for them. A search from an older version gets its levels from what you wrote and
+from your years of experience; you can change them under *Edit search*.
 
 A warning means that the ad says something that speaks against you. What the ad merely leaves open, for
 instance the town, stands in grey. It only misses the points that a town near you would have earned.

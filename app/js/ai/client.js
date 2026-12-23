@@ -38,7 +38,7 @@ export function activeConfig() {
   return withNotes({ id, p, model: (s.ai.models[id] || p.defaultModel || '').trim(), base: baseUrl(id, s) });
 }
 
-const withNotes = (cfg) => ({ ...cfg, ctx: noteOf(cfg).ctx || 0 });
+const withNotes = (cfg) => ({ ...cfg, ctx: noteOf(cfg).ctx || 0, perDay: noteOf(cfg).perDay || 0 });
 
 export const MAX_BACKUPS = 3;
 /** The models of the same provider that the user named for the case that the chosen one cannot answer. */
@@ -53,9 +53,8 @@ const reading = new Map();
  * context.js stay in place, so nothing here may fail or hold up the writing for long.
  */
 export async function learnModel(cfg = activeConfig()) {
-  if (!cfg.p || !cfg.model || !/^(?:openrouter|ollama)$/.test(cfg.id)) return;
   await loadNotes();
-  if (noteOf(cfg).ctx) return;
+  if (!cfg.p || !cfg.model || !/^(?:openrouter|ollama)$/.test(cfg.id) || noteOf(cfg).ctx) return;
   const k = rateKey(cfg);
   if (!reading.has(k)) reading.set(k, (async () => {
     if (cfg.id === 'ollama') {
@@ -523,6 +522,7 @@ async function ask(cfg, o, more) {
       const info = parseRateInfo(r.headers, body, status);
       if (info.limitTokens > 0) noteLimit(cfg, info.limitTokens);
       const t = readTrouble(status, r.headers, body, cfg.id);
+      if (t.perDay) await note(cfg, { perDay: t.perDay });
       const error = (kind) => new AiError(describeTrouble({ ...t, kind }, name, status), {
         status, kind, wait: t.wait, until: t.until, tokenLimit: info.limitTokens, requestedTokens: info.requestedTokens,
       });

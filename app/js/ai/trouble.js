@@ -50,12 +50,15 @@ function toMidnight(timeZone) {
 }
 
 const DAILY = /per[\s_-]?day|\bdaily\b|\b[RT]PD\b/i;
+// How many requests a day the provider allows, where it says so: Google and Groq do. A limit on tokens is another matter.
+const requestsADay = (all) => { const m = /RequestsPerDay[\s\S]{0,300}?"quotaValue"\s*:\s*"?(\d+)/.exec(all) || /requests per day[^"]{0,20}?limit:? (\d+)/i.exec(all); return m ? +m[1] : 0; };
 const NO_CREDIT = /insufficient_quota|billing_not_active|billing_hard_limit|enforced_spend_limit|credit balance is too low|key limit exceeded|insufficient credits/i;
 const BAD_KEY = /API_KEY_INVALID|API key (?:not valid|expired|not found)|invalid[\s_](?:x-)?api[\s_-]key|authentication_error|no auth credentials/i;
 
 /**
  * Reads a refused request. headers and body as they came; id: the provider.
- * -> { kind, text, wait, until }. wait: seconds the provider asks for, 0 when it does not say. until: when a used-up daily limit ends.
+ * -> { kind, text, wait, until, perDay }. wait: seconds the provider asks for, 0 when it does not say. until: when a used-up
+ *    daily limit ends. perDay: how many requests it was, when the provider names the number.
  * kind: auth     the key is wrong                     credit   nothing left to pay with
  *       quota    the limit of the day is used up      plan     this model is not in the user's plan
  *       rate     too many requests just now           busy     trouble on the provider's side
@@ -67,7 +70,7 @@ export function readTrouble(status, headers, body, id = '') {
   const h = headers || {};
   const inside = /"retryDelay"\s*:\s*"([^"]+)"/.exec(all) || /"retry_after_seconds"\s*:\s*([\d.]+)/.exec(all) || /(?:try again|retry) (?:in|after)\s+((?:[\d.]+\s*(?:ms|h|m|s)\w*\s*)+)/i.exec(all);
   const wait = parseDurationSec(h['retry-after']) || (inside ? parseDurationSec(inside[1]) : 0);
-  const make = (kind, more = {}) => ({ kind, text: text.replace(/\s+/g, ' ').trim(), wait, until: 0, ...more });
+  const make = (kind, more = {}) => ({ kind, text: text.replace(/\s+/g, ' ').trim(), wait, until: 0, perDay: 0, ...more });
 
   if (status === 401 || BAD_KEY.test(all)) return make('auth');
   if (status === 413) return make('too_large');
@@ -78,7 +81,7 @@ export function readTrouble(status, headers, body, id = '') {
     if (DAILY.test(all)) {
       const reset = /"x-ratelimit-reset"\s*:\s*"?(\d{13})/i.exec(all) || [0, /^\d{13}$/.test(h['x-ratelimit-reset'] || '') ? h['x-ratelimit-reset'] : 0];
       const until = +reset[1] || Date.now() + 1000 * (id === 'openrouter' ? toMidnight('UTC') : id === 'gemini' ? toMidnight('America/Los_Angeles') : wait || 0);
-      return make('quota', { until: until > Date.now() + 1000 ? until : 0 });
+      return make('quota', { until: until > Date.now() + 1000 ? until : 0, perDay: requestsADay(all) });
     }
     return make('rate');
   }

@@ -1,5 +1,6 @@
-// What JobMech has found out about single models: how much they can read, and which optional parts of a request they
-// refuse. Kept in a small file, so that a model does not have to refuse the same thing before every answer.
+// What JobMech has found out about single models: how much they can read, which optional parts of a request they refuse,
+// and how many requests a day they allow. Kept in a small file, so that a model does not have to refuse the same thing
+// before every answer.
 import { store as disk } from '../host.js';
 
 const FILE = 'ai-models.json';
@@ -15,7 +16,7 @@ export async function loadNotes() {
   for (const [k, n] of Object.entries((saved && saved.models) || {})) if (n && Date.now() - Date.parse(n.at) < KEEP_DAYS * 86400000) notes[k] = n;
 }
 
-/** { no, ctx }. no: the optional parts it refuses. ctx: the tokens it can read and write in one go. Empty when nothing is known. */
+/** { no, ctx, perDay }. no: the optional parts it refuses. ctx: the tokens it can read and write in one go. perDay: requests. Empty when nothing is known. */
 export const noteOf = (cfg) => (notes && notes[idOf(cfg)]) || {};
 
 export async function note(cfg, found) {
@@ -26,4 +27,9 @@ export async function note(cfg, found) {
   await disk.writeJson(FILE, { v: 1, models: notes }).catch(() => {});            // only saves time, so it may fail
 }
 
-export async function forgetNotes() { notes = {}; await disk.writeJson(FILE, { v: 1, models: notes }).catch(() => {}); }
+/** Forgets what is known about the models of one provider, or about all. A new key may belong to a plan with other limits. */
+export async function forgetNotes(id = '') {
+  await loadNotes();
+  notes = id ? Object.fromEntries(Object.entries(notes).filter(([k]) => !k.startsWith(id + ':'))) : {};
+  await disk.writeJson(FILE, { v: 1, models: notes }).catch(() => {});
+}

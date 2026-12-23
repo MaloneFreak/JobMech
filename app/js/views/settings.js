@@ -3,6 +3,7 @@ import { state, saveSettings } from '../store.js';
 import { h, ic, mount, clear, toast, confirmDialog, switchEl, segmented, field, busy } from '../ui.js';
 import { PROVIDERS, baseUrl, hostOf, listModels, LOCAL_MODELS, localAdvice, suggestBackups } from '../ai/providers.js';
 import { testConnection, MAX_BACKUPS } from '../ai/client.js';
+import { forgetNotes } from '../ai/notes.js';
 import { secrets, http, app as hostApp, fs, call } from '../host.js';
 import { PALETTES, FONTS, DENSITY } from '../palettes.js';
 import { applyTheme } from '../main.js';
@@ -126,6 +127,7 @@ export function aiPanel({ onChange = () => {}, compact = false } = {}) {
             const v = inp.value.trim();
             if (!v) { inp.focus(); return; }
             await secrets.set(id, v, hostOf(baseUrl(id, s)));
+            await forgetNotes(id);
             inp.value = '';
             drawKey(await secrets.info(id));
             toast(tr('Key saved. It is stored encrypted for your Windows account and never shown again.'));

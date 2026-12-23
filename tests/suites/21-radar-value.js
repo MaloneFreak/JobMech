@@ -147,6 +147,8 @@ T.run('21-radar-value', async () => {
   eq('how close the work is decides where the ad goes', [{ work: 'same' }, { work: 'close' }, { work: 'far' }, { work: 'unwanted' }, { work: 'same', con: [stop] }, { work: 'same', con: [{ ...stop, blocks: false }] }].map((r) => verdict(r, { title: 'Estágio Nível Superior' }).band), ['strong', 'maybe', 'weak', 'weak', 'weak', 'strong']);
   ok('and the points of the rules move it by a few', verdict({ work: 'close' }).score > verdict({ work: 'close' }, { title: 'Estágio Nível Superior' }).score && verdict({ work: 'close' }).score < verdict({ work: 'same' }).score, verdict({ work: 'close' }));
   eq('where the title is one the user named, calling the work something else takes a reason', [[{}, 'Estágio em Auditoria'], [{ con: [{ ...stop, blocks: false }] }, 'Estágio em Auditoria'], [{}, 'Programa de Estágio']].map(([r, title]) => verdict({ work: 'far', ...r }, { title }).band), ['maybe', 'weak', 'weak']);
+  const paid = (text) => verdict({ work: 'same', pro: [{ text, quote: 'segunda a sexta, das 9h às 16h, com bolsa de R$ 2.300,00' }] }, { text: 'Mapear fluxos em Excel.\nHorário: segunda a sexta, das 9h às 16h, com bolsa de R$ 2.300,00.' }).reasons.filter((r) => r.about === 'pay').length;
+  eq('pay that meets the wish stands on the card, once', [paid('A noite fica livre para a faculdade.'), paid('A bolsa é maior do que você pede.')], [1, 0]);
   eq('an excerpt is no strong match, however good it sounds', [verdict({ work: 'same' }, { excerpt: true }).band, verdict({ work: 'same' }, { excerpt: true }).score], ['maybe', 69]);
   const rules = (x) => !x.by;
   eq('the rules alone count when the ad was read for another search, without a usable answer, when the reading is off, and where they know of a demand that is not met', [verdict({ work: 'same', key: 'old' }), verdict({ work: '' }), verdict({ work: 'same' }, {}, { ...p0, reader: false }), verdict({ work: 'same' }, { text: 'Mapear fluxos.\nCNH B obrigatória.' })].map(rules), [true, true, true, true]);
@@ -197,7 +199,12 @@ T.run('21-radar-value', async () => {
   radar.all.br.jobs.push({ ...u.clone(engine.getJob('a5')), id: 'old1', title: 'Auditoria de Qualidade', status: 'saved' }, { ...u.clone(engine.getJob('a5')), id: 'old2', title: 'Consultoria de Beleza', status: 'hidden' });
   mock.requests.length = 0;
   await main.navigate('radar', { country: 'br' });
+  const notes = await mod('ai/notes.js');
+  const writer = { id: 'mock', model: 'mock-writer' };
+  await host.store.writeJson('ai-models.json', { v: 1, models: { 'mock:mock-writer': { at: now(), perDay: 9 } } });
   const r1 = (await engine.search()).reader;
+  eq('what is known about the model is loaded before the first ad is read', notes.noteOf(writer).perDay, 9);
+  await notes.forgetNotes();
   eq('after the reading the best ads stand first', titles('open'), ['Assistente de Controles Internos', 'Estágio Nível Superior', 'Estágio em Benefícios']);
   eq('what is unwanted or clashes with evening classes moves to the weaker matches, and what the rules have ruled out is not even read', [titles('weak').sort(), !engine.getJob('a6').reading], [['Analista de Processos', 'Estágio em Compliance', 'Estágio em Processos'], true]);
   eq('the report counts what became of them', [r1.n, r1.strong, r1.maybe, r1.weak, r1.left, r1.full, r1.error], [5, 2, 1, 2, 0, 0, '']);
@@ -265,6 +272,12 @@ T.run('21-radar-value', async () => {
   radar.usage.reader = { [u.isoDate()]: reader.PER_DAY - 2 };
   const r6 = await engine.search();
   ok('and a day has a limit of its own', r6.reader.n === 2 && r6.reader.left === 4 && await waitFor(() => /reads no more than 72 ads a day\. The rest follow tomorrow\./.test($('#radar-read').textContent)), [r6.reader, $('#radar-read').textContent]);
+  radar.usage.reader = {};
+  await notes.note(writer, { perDay: 9 });
+  feed(...more(30, 300));
+  const few = await engine.search();
+  eq('where the model allows only a few requests a day, most of them are left for applications', [few.reader.n, few.reader.full, few.reader.left > 0], [10, 10, true]);
+  await notes.forgetNotes();
   radar.usage.reader = {};
   mock.answerWith.match = (o) => { engine.stopSearch(); return answer(o); };
   const r7 = await engine.search();

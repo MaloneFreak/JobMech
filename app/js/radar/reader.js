@@ -157,8 +157,9 @@ export function verdictOf(job, profile, key = readKey(profile)) {
   const work = r.work === 'far' && !r.con.length && v.named ? 'torn' : r.work;
   const most = blocked || work === 'far' || work === 'unwanted' ? MAYBE - 1 : job.excerpt || work === 'torn' ? STRONG - 1 : 100;
   const score = Math.max(0, Math.min(most, Math.round(POINTS[work] - (blocked ? 40 : 0) - 6 * r.con.length + (v.score - 60) / 4)));
-  const quotes = [...r.pro, ...r.con].map((x) => fold(x.quote));
-  const facts = v.reasons.filter((x) => !GUESSED.has(x.about) && !(x.quote && quotes.some((q) => { const mine = fold(x.quote).replace(/^… | …$/g, ''); return q.includes(mine) || mine.includes(q); })));
+  // What rests on the same words is not said twice. Hours and pay often share a line, so the pay stays until the AI has spoken of it.
+  const said = (x) => { const mine = fold(x.quote).replace(/^… | …$/g, ''); return [...r.pro, ...r.con].some((y) => (x.about !== 'pay' || MONEY.test(y.text)) && (fold(y.quote).includes(mine) || mine.includes(fold(y.quote)))); };
+  const facts = v.reasons.filter((x) => !GUESSED.has(x.about) && !(x.quote && said(x)));
   return {
     ...v, score, band: bandOf(score), is: r.is, by: r.by,
     reasons: [...r.pro.map((x) => ({ kind: 'good', about: 'read', text: x.text, quote: x.quote })), ...r.con.map((x) => ({ kind: x.blocks ? 'bad' : 'warn', about: 'read', text: x.text, quote: x.quote })), ...facts],
@@ -199,12 +200,14 @@ export async function secondLook(R, { signal, spend, step, save = async () => {}
   const { tight } = budgetFor(cfg, learnedLimitFor(cfg), 'match');
   const home = /^(?:ollama|custom)$/.test(cfg.id);                              // a model on the user's own computer reads one request at a time
   const scarce = tight || home || /:free\b|^openrouter\/free$/.test(cfg.model) ? 2 : 1;
-  const want = Math.min(list.length, PER_SEARCH / scarce);
-  const n = spend('reader', want, PER_DAY / scarce);
   const size = tight || home ? 3 : PER_BATCH;
+  // Where the model is known to allow only a few requests a day, three out of four are left for applications.
+  const today = Math.min(PER_DAY / scarce, cfg.perDay ? Math.max(1, Math.floor(cfg.perDay / 4)) * size : Infinity);
+  const want = Math.min(list.length, PER_SEARCH / scarce);
+  const n = spend('reader', want, today);
   const batches = [];
   for (let i = 0; i < n; i += size) batches.push(list.slice(i, Math.min(n, i + size)));
-  const line = { by: cfg.p.name, n: 0, strong: 0, maybe: 0, weak: 0, left: 0, full: n < want ? PER_DAY / scarce : 0, error: '' };
+  const line = { by: cfg.p.name, n: 0, strong: 0, maybe: 0, weak: 0, left: 0, full: n < want ? today : 0, error: '' };
   const paint = (done) => step(tr`${line.by} is reading the best ads: ${done} of ${n}. The order may change when it is done.`);
   const wishes = { country: p.country, search: searchInWords(p), wishes: p.wishes, liked: liked(R), hidden: once(R.jobs.filter((j) => j.status === 'hidden').map((j) => j.title), 12) };
   let done = 0;
