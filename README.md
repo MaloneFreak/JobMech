@@ -99,6 +99,11 @@ the rules decide alone.
 
 Every reason quotes the sentence it comes from, and the report says how many ads were left out and why.
 
+A job that several boards carry is one entry with a link to each of them, also when one board adds something to the
+title, such as "Analista de Compras Júnior - Conhecimento em SAP". Titles that name another level, shift or group of
+people stay apart, and so do those that name another field, unless the ads say the same. Some ads arrive without what
+the job asks for. The Radar then says so and never calls them a strong match.
+
 You say which career levels you want: entry level, experienced, senior, or lead. An ad whose title names
 another one ("SR", "Pleno", "II", "Teamleiter") is left out. If only its text does, or if it insists on
 something you do not have, such as a finished degree, or pays less than you ask for, it moves to the weaker matches,
@@ -115,7 +120,7 @@ instance the town, stands in grey. It only misses the points that a town near yo
 | [Gupy](https://candidatos.gupy.io/ia-para-pessoas-candidatas) | Brazil | none | The recruiting platform of thousands of employers, through the free server Gupy offers to candidates and their AI programs |
 | Company sites | both | none | Career pages of 66 employers in Germany and 45 in Brazil, mostly tech, plus those you follow (Greenhouse, Lever, Ashby, SmartRecruiters, Personio, Recruitee) |
 | Adzuna | both | free key | Ads collected from many other job boards. Recommended. Its ads come as excerpts, so open them to read the rest |
-| JSearch | both | free RapidAPI key | Google for Jobs; the free plan covers about six searches a day |
+| JSearch | both | free RapidAPI key | Google for Jobs; the free plan covers about six searches a day. Some of its ads are cut short |
 
 While JobMech is open the Radar searches every three hours (you can switch this off). Under *Settings,
 Background and reminders* you can let JobMech keep running next to the clock when its window is closed, and

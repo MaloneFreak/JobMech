@@ -22,7 +22,7 @@ const WORDS = {
   br: {
     rank: [['entry', /\b(?:junior|jr|iniciante|trainee|entry[- ]level)\b/g], ['mid', /\b(?:plen[oa]|pl|mid-?level)\b/g], ['senior', /\b(?:senior|sr)\b/g]],
     role: [['entry', /\b(?:estagi\w*|interns?|internship|(?:jovem |menor )?aprendiz\w*|auxiliar|assistente(?! social)|ajudante)\b/], ['senior', /\bespecialista\b|\b(?:staff|principal) (?=(?:\w+ ){0,2}\w*(?:engineer|developer|scientist|designer|product))/],
-      ['lead', /\b(?:gerente|coordenadora?|supervisora?|diretora?|lider|chefe|encarregad[oa]|head|director|tech lead|team lead|vp)\b/]],
+      ['lead', /\b(?:gerente|coordenadora?|supervisora?|diretora?|lider|chefe|encarregad[oa]|head|director|superintendente|chief|leader|lead(?! (?:gen|scor|nurtur|manag|qualif))|vp)\b/]],
     number: true,
   },
 };

@@ -8,9 +8,10 @@ import { FILE, loadSearches, saveSearches, defaultProfile, normalizeProfile, mis
 import { CODES, countryOf } from './countries.js';
 import { judge, OUT_TEXT, RULES, ageDays } from './match.js';
 import { verdictOf, readKey, secondLook } from './reader.js';
-import { fold, cleanTitle, htmlToText } from './text.js';
-import { findTown, townLabel, readPlace, distanceKm } from './places.js';
-import { READ, SOURCES, details, geocode, pool } from './sources.js';
+import { fold, cleanTitle, htmlToText, namesDemands } from './text.js';
+import { sameJob } from './twins.js';
+import { findTown, townLabel } from './places.js';
+import { READ, SOURCES, details, geocode, pool, mended } from './sources.js';
 import { tr, uiLang } from '../i18n.js';
 
 const jobsFile = (country) => (country === 'de' ? 'radar-jobs.json' : `radar-jobs-${country}.json`);
@@ -60,7 +61,7 @@ export async function load() {
     R.jobs = f && Array.isArray(f.jobs) ? f.jobs.filter((j) => j && j.id && j.title && j.verdict) : [];
     R.seen = f && f.seen && typeof f.seen === 'object' ? f.seen : {};
     R.queue = f && Array.isArray(f.queue) ? f.queue.filter((j) => j && j.id && j.detail) : [];
-    if (f && f.rules !== RULES) forget(R);
+    if (f && f.rules !== RULES) { forget(R); R.jobs = joined(R.jobs.map((j) => mended(j, country)), country); }
     if (R.jobs.length && ((f.lang || 'en') !== uiLang() || f.rules !== RULES)) rejudge(R);        // the reasons are sentences: write them in today's language, by today's rules
   }));
   radar.ready = true;
@@ -242,38 +243,38 @@ function meter() {
   };
 }
 
-const employer = (s) => fold(s).replace(/\bs[./]\s?a\b\.?/g, ' ').replace(/\b(ltda|eireli|brasil|brazil|gmbh|ag|se|kg|kgaa|co|mbh|ug|e\.? ?v|inc|ltd|group|gruppe|deutschland|germany|holding|&)\b\.?/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
-const keys = new WeakMap();
-function sameKey(j) {
-  if (!keys.has(j)) keys.set(j, fold(cleanTitle(j.title)).replace(/[^a-z0-9]+/g, ' ').trim() + '|' + employer(j.company));
-  return keys.get(j);
-}
-const points = (j, country) => (j.points && j.points.length ? j.points : readPlace(j.place, country).towns);
-/** Two adverts name the same area, or one of them names none. */
-function sameArea(a, b, country) {
-  const x = points(a, country);
-  const y = points(b, country);
-  return !x.length || !y.length || x.some((p) => y.some((q) => distanceKm(p, q) < 25));
-}
-
-/** The same job from two sources becomes one entry; the one with the full text wins. */
+/** The same job from two sources becomes one entry; the one that tells more of the advert wins. */
 function merge(list, job, country) {
-  const twin = job.company && list.find((x) => sameKey(x) === sameKey(job) && sameArea(x, job, country));
+  const twin = list.find((x) => sameJob(x, job, country) && !(x.appId && job.appId));      // two applications stay two
   if (!twin) { list.push(job); return true; }
-  const link = { source: job.source, url: job.url };
-  if (twin.excerpt && !job.excerpt) {
-    const { id, foundAt, status, appId, salary, until, source, url, ids = [], more = [] } = twin;
+  const ids = [...new Set([...(twin.ids || []), job.id, ...(job.ids || [])])].filter((id) => id !== twin.id);
+  const links = (own, others) => others.reduce((out, m) => (m.source === own || out.some((o) => o.source === m.source) ? out : [...out, m]), []);
+  const theirs = [...(twin.more || []), { source: twin.source, url: twin.url }, ...(job.more || []), { source: job.source, url: job.url }];
+  const long = (j) => String(j.text || '').length;
+  if (twin.excerpt && (!job.excerpt || (namesDemands(job.text) && !namesDemands(twin.text)))) {
+    const { id, foundAt, status, appId, salary, until } = twin;
     for (const k of Object.keys(twin)) delete twin[k];                 // nothing of the excerpt stays, neither its limits nor what the AI made of it
-    Object.assign(twin, { ...job, id, foundAt, status, appId, salary: job.salary || salary, until: job.until || until, ids: [...ids, job.id], more: [...more, { source, url }] });
+    Object.assign(twin, { ...job, id, foundAt, status, appId: appId || job.appId || '', salary: job.salary || salary, until: job.until || until, ids, more: links(job.source, theirs) });
   } else {
-    twin.ids = [...new Set([...(twin.ids || []), job.id])];
+    twin.ids = ids;
+    if (twin.excerpt && job.excerpt && long(job) > 1.5 * long(twin)) { twin.text = job.text; delete twin.reading; }
     if (!(twin.kinds || []).length) twin.kinds = job.kinds;
     if (!twin.mode && !twin.remote) { twin.mode = job.mode; twin.remote = job.remote; }
+    twin.appId = twin.appId || job.appId || '';
     twin.salary = twin.salary || job.salary;
     twin.until = twin.until || job.until;
-    if (twin.source !== job.source && !(twin.more || []).some((m) => m.source === job.source)) twin.more = [...(twin.more || []), link];
+    twin.more = links(twin.source, theirs);
   }
   return false;
+}
+
+/** The list with every job on it once: what the user saved or hid outranks a copy they have not touched. */
+function joined(jobs, country) {
+  const weight = (j) => (j.appId ? 3 : j.status === 'saved' ? 2 : j.status === 'hidden' ? 1 : 0);
+  const out = [];
+  for (const j of [...jobs].sort((a, b) => weight(b) - weight(a))) merge(out, { ...j }, country);
+  const at = new Map(jobs.map((j, i) => [j.id, i]));
+  return out.sort((a, b) => at.get(a.id) - at.get(b.id));
 }
 
 /**

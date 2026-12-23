@@ -4,7 +4,7 @@
 //
 //   title 45 + skills 25 + place 10 + kind of job 10 + freshness 10 = 100, 5 more each for the level, the course and the
 //   pay the user asks for, minus what speaks against it
-import { fold, escapeRe, cleanTitle, sentences, quoteAt, withoutWishes } from './text.js';
+import { fold, escapeRe, cleanTitle, sentences, quoteAt, withoutWishes, namesDemands } from './text.js';
 import { readPlace, findTown, distanceKm, townsWithin } from './places.js';
 import { courseFit, coursesIn } from './studies.js';
 import { modeInText, townInText, titleNames, workInText, lacking, licenceAsked, isLicence, PLACE_LINE } from './conditions.js';
@@ -18,7 +18,7 @@ import { tr, inline } from '../i18n.js';
 export const STRONG = 70;
 export const MAYBE = 45;
 /** Goes up when the rules change: adverts found under older rules are then judged again. */
-export const RULES = 3;
+export const RULES = 4;
 const BELOW = MAYBE - 1;            // the best an advert can get that asks for something the user does not have
 export const bandOf = (score) => (score >= STRONG ? 'strong' : score >= MAYBE ? 'maybe' : 'weak');
 
@@ -688,6 +688,8 @@ export function judge(job, profile, now = Date.now()) {
   const beginner = levels.length === 1 && levels[0] === 'entry';
   const years = profile.years ?? (beginner ? 0 : null);
   if (!levels.length && years != null && years < 4 && named.some((g) => g === 'senior' || g === 'lead') && !own.length) { score -= 12; warn('level', tr('A senior role, going by the title')); }
+  // An English "Manager" in Brazil may look after a brand or a whole department. It is left out for nobody, but it is seldom a first job.
+  else if (c.code === 'br' && beginner && !named.length && /\bmanager\b/i.test(title) && !/\bmanager\b/i.test(term)) { score -= 12; warn('level', tr('A senior role, going by the title')); }
   if (years != null && text) {
     YEARS.lastIndex = 0;
     let most = 0;
@@ -713,11 +715,12 @@ export function judge(job, profile, now = Date.now()) {
     const n = h ? +h.m[1] * (h === daily ? 5 : 1) : 0;
     if (n > profile.maxHours && n <= 60) { score -= 18; warn('hours', tr`${n} hours a week, your limit is ${profile.maxHours}`, h.quote); }
   }
-  if (profile.education && text) {
+  if (c.education && text) {
     const need = educationNeed(musts);
     if (need && need.rank === 4 && kind.kinds.includes('intern')) need.rank = 3;            // "Estágio de nível superior": for students, by law
     const have = educationRank(profile.education);
-    if (need && need.rank > have) {
+    if (need && !have) { if (need.rank >= 4) info('education', tr('Asks for a finished degree: say in your search how far you have studied'), need.quote); }
+    else if (need && need.rank > have) {
       if (need.rank === 5 && have === 4) { score -= 12; warn('education', tr('Asks for a postgraduate course'), need.quote); }
       else { score -= 25; cap = BELOW; bad('education', need.rank >= 4 && have === 3 ? tr('Asks for a finished degree') : tr('Asks for more education than you have'), need.quote); }
     }
@@ -737,7 +740,7 @@ export function judge(job, profile, now = Date.now()) {
   if (place.unknown) info('place', place.vague ? tr`The ad only says “${place.vague}”: check the town before you apply` : tr('The ad does not say in which town the job is'));
   if (kind.open) info('kind', tr('Does not say what kind of job it is'));
   if (!text && !job.detail) info('read', tr('Judged by the title alone: read the ad'));
-  else if (job.excerpt) info('read', tr('Judged from a short excerpt: read the full ad'));
+  else if (job.excerpt) info('read', namesDemands(text) ? tr('Judged from a short excerpt: read the full ad') : tr('Judged from a short excerpt that does not say what the job asks for: read the full ad'));
   score = Math.max(0, Math.min(cap, Math.round(score)));
   return { score, band: bandOf(score), out: '', kinds: kind.kinds, mode: work.mode, near: place.note || '', named: titlePts >= 38, reasons };
 }
