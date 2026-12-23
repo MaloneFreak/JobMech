@@ -6,6 +6,7 @@ import { clamp } from '../util.js';
 import { COUNTRIES, CODES, EDUCATION, countryOf } from './countries.js';
 import { GRADES, gradeLabel, suggestGrades } from './grades.js';
 import { readPlace, townLabel } from './places.js';
+import { courseSaid } from './studies.js';
 import { tr } from '../i18n.js';
 
 export const FILE = 'radar.json';
@@ -27,9 +28,9 @@ export const languageName = (code) => (LANGUAGES.find((l) => l[0] === code) || [
 export function defaultProfile(country = 'de') {
   const c = countryOf(country);
   return {
-    country: c.code, on: false, auto: true,
+    country: c.code, on: false, auto: true, reader: true,
     titles: [], also: [], levels: [], types: [], places: [], anywhere: false, remote: false,
-    languages: [], skills: [], years: null, maxHours: null, needsVisa: false, education: '', pcd: false,
+    languages: [], skills: [], lacks: [], years: null, maxHours: null, needsVisa: false, education: '', course: '', pcd: false,
     never: { words: [], companies: [], agencies: false },
     wishes: '',
     sources: { ...Object.fromEntries(c.sources.map((id) => [id, true])), adzunaId: '' },
@@ -83,6 +84,7 @@ export function normalizeProfile(raw) {
     country: c.code,
     on: p.on === true,
     auto: p.auto !== false,
+    reader: p.reader !== false,                                        // the user's AI engine reads the best adverts, see reader.js
     titles: list(p.titles, 6),
     also: list(p.also, 12),
     levels: levels.length === GRADES.length ? [] : levels,
@@ -97,10 +99,13 @@ export function normalizeProfile(raw) {
       .filter((l, i, a) => a.findIndex((x) => x.code === l.code) === i)
       .map((l) => ({ code: l.code, level: LEVELS[levelRank(l.level) - 1] || '' })),
     skills: list(p.skills, 30, 50),
+    lacks: list(p.lacks, 20, 50),
     years: number(p.years, 0, 50),
     maxHours: number(p.maxHours, 1, 60),
     needsVisa: c.visa && p.needsVisa === true,
     education: c.education && EDUCATION.some((e) => e.id === p.education) ? p.education : '',
+    // an older search has no course of its own, but the user's words may name it
+    course: !c.education ? '' : p.course === undefined ? courseSaid(p.wishes) : text(p.course),
     pcd: c.education && p.pcd === true,
     never: { words: list(never.words, 30, 50), companies: list(never.companies, 100), agencies: never.agencies === true },
     wishes: String(p.wishes || '').trim().slice(0, 1500),
@@ -123,7 +128,8 @@ export function normalizeProfile(raw) {
 export function applyProposal(profile, o) {
   const p = normalizeProfile(profile);
   const a = normalizeProfile({
-    country: p.country, education: String(o.education || '').toLowerCase(), titles: o.titles, also: o.also, levels: Array.isArray(o.levels) && o.levels.length ? o.levels : undefined, wishes: p.wishes, types: o.types, skills: o.skills, years: o.years, maxHours: o.maxHours,
+    country: p.country, education: String(o.education || '').toLowerCase(), titles: o.titles, also: o.also, levels: Array.isArray(o.levels) && o.levels.length ? o.levels : undefined, wishes: p.wishes, types: o.types, skills: o.skills, lacks: o.lacks, years: o.years, maxHours: o.maxHours,
+    course: text(o.course) || undefined,
     languages: (Array.isArray(o.languages) ? o.languages : []).map((l) => (l ? { ...l, code: String(l.code || '').toLowerCase() } : l)),
     never: { words: o.never },
   });
@@ -131,6 +137,8 @@ export function applyProposal(profile, o) {
   const known = new Set(p.titles.map((t) => t.toLowerCase()));
   p.also = list([...p.also, ...a.also], 12).filter((t) => !known.has(t.toLowerCase()));
   p.skills = list([...p.skills, ...a.skills], 30, 50);
+  const has = new Set(p.skills.map((k) => k.toLowerCase()));
+  p.lacks = list([...p.lacks, ...a.lacks.filter((k) => !has.has(k.toLowerCase()))], 20, 50);
   for (const l of a.languages) {
     const mine = p.languages.find((x) => x.code === l.code);
     if (!mine) p.languages.push(l);
@@ -141,6 +149,7 @@ export function applyProposal(profile, o) {
   if (p.years == null) p.years = a.years;
   if (p.maxHours == null) p.maxHours = a.maxHours;
   if (!p.education) p.education = a.education;
+  if (!p.course) p.course = a.course;
   p.anywhere = p.anywhere || o.anywhere === true;
   if (!p.places.length && !p.anywhere && text(o.place)) p.places = [{ name: text(o.place), km: 30 }];
   p.needsVisa = p.needsVisa || (countryOf(p.country).visa && o.needsVisa === true);
@@ -163,12 +172,13 @@ export function fromDetails(country, details) {
 
 /**
  * A search with a proposal in it: `o` from the AI, `own` from the personal details, which outrank it. Normally only the
- * gaps are filled. With `redo` the jobs, levels, kinds, skills, years and education are proposed anew; where the
- * proposal has nothing to say, the old entry stays. Place, hours and what the user never wants to see are theirs.
+ * gaps are filled. With `redo` the jobs, levels, kinds, skills, years, education and course are proposed anew; where
+ * the proposal has nothing to say, the old entry stays. Place, hours, what the user does not have and what they never
+ * want to see are theirs.
  */
 export function fillIn(profile, o, { own = { languages: [], places: [] }, redo = false } = {}) {
   const was = normalizeProfile(profile);
-  const base = normalizeProfile(redo ? { ...was, titles: [], also: [], levels: [], types: [], skills: [], years: null, education: '' } : was);
+  const base = normalizeProfile(redo ? { ...was, titles: [], also: [], levels: [], types: [], skills: [], years: null, education: '', course: '' } : was);
   for (const l of own.languages) {
     const mine = base.languages.find((x) => x.code === l.code);
     if (!mine) base.languages.push(l);
@@ -179,7 +189,7 @@ export function fillIn(profile, o, { own = { languages: [], places: [] }, redo =
   if (!chosen && !p.places.length && !p.anywhere) p.places = own.places;
   if (redo) {
     if (!p.titles.length) { p.titles = was.titles; p.also = was.also; }
-    for (const k of ['levels', 'types', 'skills', 'education']) if (!p[k].length) p[k] = was[k];
+    for (const k of ['levels', 'types', 'skills', 'education', 'course']) if (!p[k].length) p[k] = was[k];
     if (p.years == null) p.years = was.years;
   }
   return normalizeProfile(p);
@@ -194,8 +204,8 @@ export function whatChanged(before, after) {
     [tr('Kind of job'), (p) => p.types.map((t) => typeLabel(t, land.code))],
     [tr('Place'), (p) => [...p.places.map((x) => x.name), ...(p.anywhere ? [land.all] : [])]],
     [tr('Languages'), (p) => p.languages.map((l) => [tr(languageName(l.code)), l.level === 'native' ? tr('Native') : l.level].filter(Boolean).join(' '))],
-    [tr('Skills'), (p) => p.skills], [tr('Years of experience in these jobs'), (p) => one(p.years)], [tr('Most hours per week'), (p) => one(p.maxHours)],
-    [tr('Education'), (p) => EDUCATION.filter((e) => e.id === p.education).map((e) => e.label)],
+    [tr('Skills'), (p) => p.skills], [tr('What you do not have'), (p) => p.lacks], [tr('Years of experience in these jobs'), (p) => one(p.years)], [tr('Most hours per week'), (p) => one(p.maxHours)],
+    [tr('Education'), (p) => EDUCATION.filter((e) => e.id === p.education).map((e) => e.label)], [tr('Course'), (p) => one(p.course)],
     [tr('Visa'), (p) => (p.needsVisa ? [tr('I need an employer who helps with a visa or work permit')] : [])],
     [tr('Words to avoid'), (p) => p.never.words],
   ];

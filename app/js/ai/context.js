@@ -18,6 +18,7 @@ const EXPECTED_OUT = {
   message: 500,
   digest: 1100,
   tidy: 900,
+  match: 1400,
 };
 
 const PROVIDER_CEIL = {

@@ -1,17 +1,20 @@
 // Where the jobs come from. Only sources that offer their adverts to other programs: in Germany the Federal Employment
 // Agency and the Arbeitnow job board, in Brazil Gupy's server for candidates, and in both the public feeds of employers'
 // own career pages and, with a key of the user's own, Adzuna and JSearch. What a source is told is what the search
-// needs: job names, place, distance, kind of job. Nothing about the person.
+// needs: job names, place, distance, kind of job, and for internships in Brazil the course. Nothing else about the person.
 //
 // Every source returns adverts in one shape:
-//   { id, source, title, company, place, points, remote, kinds, jobs, agency, url, posted, until, salary, text, excerpt, detail }
+//   { id, source, title, company, place, points, remote, mode, kinds, jobs, agency, url, posted, until, salary, text, excerpt, detail }
+//   mode: "remote", "hybrid" or "onsite" where the source says so. The text of an ad can prove it wrong, see match.js.
 //   detail: how to fetch the advert by itself: for its full text, if the list had none, and to see whether it is still online
 import { http } from '../host.js';
 import { sleep } from '../util.js';
-import { htmlToText, unglue } from './text.js';
+import { fold, htmlToText, unglue } from './text.js';
+import { boardPay } from './pay.js';
 import { readPlace, findTown, townsWithin, stateCode } from './places.js';
 import { countryOf } from './countries.js';
 import { KEYS, searchTerms } from './profile.js';
+import { fieldOf, titleWords } from './match.js';
 import { BOARDS, boardFromUrl, companyName } from './companies.js';
 import { tr } from '../i18n.js';
 
@@ -103,6 +106,7 @@ export async function pool(items, size, fn) {
   return out;
 }
 
+const modeFrom = (v) => ({ remote: 'remote', hybrid: 'hybrid', onsite: 'onsite' })[String(v || '').toLowerCase().replace(/[^a-z]/g, '')] || '';
 const has = (p, ...ids) => ids.some((id) => p.types.includes(id));
 const place = (...parts) => [...new Set(parts.map((x) => String(x || '').trim()).filter(Boolean))].join(', ');
 
@@ -226,7 +230,16 @@ async function askGupy(tool, args, { signal, gone = false } = {}) {
   throw new SourceError(tr('Gupy sent an answer that JobMech could not read.'));
 }
 
-/** The searches for one profile: around each place, remote jobs, or all of Brazil. */
+// Ads for students name a department in their title, or nothing at all: "Programa de Estágio 2027". So all of them are read.
+const LEARN = ['intern', 'trainee', 'apprentice'];
+
+/** The wanted names, each field once: "Compliance" finds what "Analista de Compliance" finds, and more. */
+function fieldsOnce(p) {
+  const seen = new Set();
+  return searchTerms(p).filter((t) => { const k = titleWords(fieldOf(t, p.country), p.country).sort().join(' ') || fold(t); return seen.has(k) ? false : seen.add(k); });
+}
+
+/** The searches for one profile: around each place, remote jobs, or all of Brazil. Gupy compares its search words with the title only. */
 export function gupyQueries(p) {
   const where = p.anywhere ? [] : p.places.slice(0, 4).map((w) => {
     const at = Number.isFinite(w.lat) ? w : findTown(w.name, 'br');
@@ -235,8 +248,13 @@ export function gupyQueries(p) {
   if (p.anywhere) where.push({});
   else if (p.remote) where.push({ workplaceTypes: 'remote' });
   // Ads for students say so in their type. "Part-time" is no type at Gupy, so then all ads have to be read.
-  const types = p.types.includes('part') ? '' : Object.keys(GUPY_KINDS).filter((k) => p.types.includes(GUPY_KINDS[k])).join(',');
-  return where.flatMap((w) => searchTerms(p).slice(0, 10).map((term) => ({ term, ...w, ...(types ? { jobTypes: types } : {}) })));
+  const typesOf = (kinds) => Object.keys(GUPY_KINDS).filter((k) => kinds.includes(GUPY_KINDS[k])).join(',');
+  const types = p.types.includes('part') ? '' : typesOf(p.types);
+  const learn = typesOf(LEARN.filter((k) => p.types.includes(k)));
+  return where.flatMap((w) => [
+    ...(learn ? [{ ...w, jobTypes: learn }] : []),
+    ...fieldsOnce(p).slice(0, 10).map((t) => ({ term: fieldOf(t, 'br'), ...w, ...(types ? { jobTypes: types } : {}) })),
+  ]);
 }
 
 // Some employers left the name of their page as it was: then the address says who they are.
@@ -251,12 +269,13 @@ function gupyEmployer(x) {
 export function readGupy(x) {
   const uf = stateCode(x.state || '');
   const kind = GUPY_KINDS[x.type];
-  const paid = x.salary && /^(?:disclosed|range)$/.test(x.salary.status) ? String(x.salary.label || '').replace(/^sal[aá]rio:\s*/i, '').slice(0, 60) : '';
+  const text = unglue(htmlToText(x.description));
+  const paid = x.salary && /^(?:disclosed|range)$/.test(x.salary.status) ? boardPay(String(x.salary.label || '').replace(/^sal[aá]rio:\s*/i, '').slice(0, 60), text) : '';
   return {
     id: 'gu-' + x.id, source: 'gupy', title: x.name || '', company: gupyEmployer(x),
     place: x.city ? `${x.city}${uf ? ' - ' + uf : ''}` : x.workplaceType === 'remote' ? 'Remoto, Brasil' : uf ? `${x.state}, Brasil` : 'Brasil', points: [],
-    remote: x.workplaceType === 'remote', kinds: kind ? [kind] : [], jobs: [], pool: x.type === 'vacancy_type_talent_pool',
-    url: web(x.jobUrl), posted: iso(x.publishedDate), until: iso(x.applicationDeadline), salary: paid, text: unglue(htmlToText(x.description)), excerpt: false,
+    remote: x.workplaceType === 'remote', mode: modeFrom(x.workplaceType), kinds: kind ? [kind] : [], jobs: [], pool: x.type === 'vacancy_type_talent_pool',
+    url: web(x.jobUrl), posted: iso(x.publishedDate), until: iso(x.applicationDeadline), salary: paid, text, excerpt: false,
     detail: { system: 'gupy', ref: x.id },
   };
 }
@@ -269,7 +288,7 @@ async function gupy({ profile, days, signal, onProgress }) {
   let done = 0;
   let cut = false;
   await pool(qs, 3, async (q) => {
-    const pages = q.city ? 2 : 4;
+    const pages = !q.term ? 3 : q.city ? 2 : 4;
     for (let page = 0; page < pages; page++) {
       let list = [];
       try { list = await askGupy('search_jobs', { ...q, sortBy: 'publishedDate', sortOrder: 'desc', limit: PER_PAGE, offset: page * PER_PAGE }, { signal }); list = Array.isArray(list.data) ? list.data : []; } catch (e) { if (e.name === 'AbortError' || e.status === 403 || e.status === 429 || ++failed > 3) throw e; }
@@ -287,8 +306,16 @@ async function gupy({ profile, days, signal, onProgress }) {
 
 const plainTown = (w, country) => (country === 'br' ? (findTown(w.name, 'br') || w).name : w.name);     // "Santa Luzia - MG" is JobMech's own way to write it
 
+/** What to type into a board that knows no kinds of job. In Brazil: each field once, the user's own names first, and internships by the course. */
+export function phrases(p) {
+  if (p.country !== 'br') return searchTerms(p);
+  const names = fieldsOnce(p);
+  if (p.types.includes('intern')) names.splice(names.filter((t) => p.titles.includes(t)).length, 0, `estágio ${p.course || fieldOf(p.titles[0] || '', 'br')}`.trim().toLowerCase());
+  return names;
+}
+
 async function adzuna({ profile, days, signal, onProgress, spend }) {
-  const terms = searchTerms(profile).slice(0, 8);
+  const terms = phrases(profile).slice(0, 8);
   const places = profile.places.slice(0, profile.anywhere ? 1 : 2);
   if (profile.anywhere || !places.length) places.push(null);
   const calls = terms.flatMap((what) => places.map((w) => ({ what, ...(w ? { where: plainTown(w, profile.country), distance: Math.max(5, w.km) } : {}) })));
@@ -312,7 +339,7 @@ async function adzuna({ profile, days, signal, onProgress, spend }) {
 }
 
 async function jsearch({ profile, days, signal, onProgress, spend, turn }) {
-  const terms = searchTerms(profile);
+  const terms = phrases(profile);
   const land = countryOf(profile.country);
   const where = profile.places.map((w) => plainTown(w, land.code));
   if (profile.anywhere || !where.length) where.push(land.name);
@@ -354,21 +381,22 @@ const READERS = {
   async lever({ slug, signal }) {
     const j = await get(`${at(ENDPOINTS.lever, slug)}?mode=json`, { signal, name: companyName(slug) });
     return (Array.isArray(j) ? j : []).map((x) => ({
-      id: `lv-${slug}-${x.id}`, title: x.text, place: (x.categories && x.categories.location) || '', remote: x.workplaceType === 'remote', url: web(x.hostedUrl), posted: iso(x.createdAt),
+      id: `lv-${slug}-${x.id}`, title: x.text, place: (x.categories && x.categories.location) || '', remote: x.workplaceType === 'remote', mode: modeFrom(x.workplaceType), url: web(x.hostedUrl), posted: iso(x.createdAt),
       html: [x.description, ...(x.lists || []).map((l) => `<h3>${l.text || ''}</h3><ul>${l.content || ''}</ul>`), x.additional].filter(Boolean).join('\n'),
     }));
   },
   async ashby({ slug, signal }) {
     const j = await get(at(ENDPOINTS.ashby, slug), { signal, name: companyName(slug) });
-    return (j.jobs || []).filter((x) => x.isListed !== false).map((x) => ({
-      id: `ab-${slug}-${x.id}`, title: x.title, remote: !!x.isRemote, url: web(x.jobUrl), posted: iso(x.publishedAt), html: x.descriptionHtml || x.descriptionPlain || '',
+    // Ashby also calls hybrid jobs "isRemote": that flag counts only where the way of working is missing.
+    return (j.jobs || []).filter((x) => x.isListed !== false).map((x) => ({ ...x, mode: modeFrom(x.workplaceType) || (x.isRemote ? 'remote' : '') })).map((x) => ({
+      id: `ab-${slug}-${x.id}`, title: x.title, remote: x.mode === 'remote', mode: x.mode, url: web(x.jobUrl), posted: iso(x.publishedAt), html: x.descriptionHtml || x.descriptionPlain || '',
       place: [x.location, ...(x.secondaryLocations || []).map((l) => l && l.location), x.address && x.address.postalAddress && x.address.postalAddress.addressCountry].filter(Boolean).join(' / '),
     }));
   },
   async recruitee({ slug, signal }) {
     const j = await get(at(ENDPOINTS.recruitee, slug), { signal, name: companyName(slug) });
     return (j.offers || []).map((x) => ({
-      id: `rc-${slug}-${x.id}`, title: x.title, place: place(x.city, x.country) || x.location || '', remote: !!x.remote, url: web(x.careers_url), posted: iso(x.published_at), html: `${x.description || ''}\n${x.requirements || ''}`,
+      id: `rc-${slug}-${x.id}`, title: x.title, place: place(x.city, x.country) || x.location || '', remote: !!x.remote, mode: x.remote ? 'remote' : x.hybrid ? 'hybrid' : x.on_site ? 'onsite' : '', url: web(x.careers_url), posted: iso(x.published_at), html: `${x.description || ''}\n${x.requirements || ''}`,
     }));
   },
   async smartrecruiters({ slug, profile, signal }) {
@@ -379,7 +407,7 @@ const READERS = {
       for (const x of j.content || []) {
         const l = x.location || {};
         found.set(x.id, {
-          id: `sr-${slug}-${x.id}`, title: x.name, company: (x.company && x.company.name) || '', place: place(l.city, land.code === 'br' ? stateCode(l.region || '') : '', land.name), remote: !!l.remote,
+          id: `sr-${slug}-${x.id}`, title: x.name, company: (x.company && x.company.name) || '', place: place(l.city, land.code === 'br' ? stateCode(l.region || '') : '', land.name), remote: !!l.remote, mode: l.remote ? 'remote' : l.hybrid ? 'hybrid' : '',
           points: Number.isFinite(+l.latitude) && l.latitude ? [{ lat: +l.latitude, lon: +l.longitude }] : [],
           url: `https://jobs.smartrecruiters.com/${slug}/${x.id}`, posted: iso(x.releasedDate), detail: { system: 'smartrecruiters', slug, ref: x.id },
         });

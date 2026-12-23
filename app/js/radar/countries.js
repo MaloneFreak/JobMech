@@ -14,8 +14,8 @@ export const COUNTRIES = {
     ui: {
       titles: tr('For example: Nurse, Accountant, Java developer'), place: tr('City or postal code'),
       also: tr('Other names for the same job, in German and English'), alsoHint: tr('German job boards use German titles, so names in both languages find more.'),
-      never: tr('For example: sales, night shift'),
-      wishes: tr('For example: I speak German at B1. At most 20 hours a week. No sales, no night shifts.'), unknown: tr('Try the next larger town or a postal code.'),
+      never: tr('For example: sales, night shift'), lacks: tr('For example: driving licence, SAP'),
+      wishes: tr('For example: I speak German at B1. At most 20 hours a week, at least €15 an hour. No sales, no night shifts.'), unknown: tr('Try the next larger town or a postal code.'),
     },
     ai: {
       boards: 'German job boards',
@@ -37,14 +37,14 @@ export const COUNTRIES = {
     ui: {
       titles: tr('For example: Enfermeiro, Analista financeiro, Desenvolvedor Java'), place: tr('City, for example Campinas - SP'),
       also: tr('Other names for the same job, in Portuguese and English'), alsoHint: tr('Brazilian job boards mostly use Portuguese titles, so names in both languages find more.'),
-      never: tr('For example: vendas, telemarketing'),
-      wishes: tr('For example: Inglês intermediário. No máximo 30 horas por semana. Nada de vendas nem turno da noite.'), unknown: tr('Write the city and its state, for example Santa Luzia - MG.'),
+      never: tr('For example: vendas, telemarketing'), lacks: tr('For example: CNH, SQL avançado'), course: tr('For example: Administração'),
+      wishes: tr('For example: Estudo à noite. Estágio só com bolsa acima de R$ 1.500. No máximo 30 horas por semana. Nada de vendas.'), unknown: tr('Write the city and its state, for example Santa Luzia - MG.'),
     },
     ai: {
       boards: 'Brazilian job boards',
       words: 'in Brazilian Portuguese, or in English where adverts in Brazil use the English term',
       example: 'a "Krankenschwester" is an "Enfermeira" there',
-      also: 'the Brazilian Portuguese name if a title is in another language, the English one if Brazilian companies use it, common variants. One to three words each, without gender markers, level words (júnior, pleno, sênior) or contract words such as estágio',
+      also: 'the Brazilian Portuguese name if a title is in another language, the English one if Brazilian companies use it, common variants, and the two to five closest neighbouring fields that hire people with the same studies and experience for related work (for Compliance those are Governança, Prevenção a Fraudes, PLD and Controladoria). One to three words each, without gender markers, level words (júnior, pleno, sênior) or contract words such as estágio',
       types: 'full (CLT employee), pj (contractor), intern (estágio), trainee, apprentice (jovem aprendiz), temp, part. "intern" only for someone enrolled in a course',
     },
   },

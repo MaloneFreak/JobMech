@@ -100,12 +100,12 @@ const INTERVIEW = {
 const SEARCH = {
   titles: ['Controlling', 'Financial analyst'], also: ['Controller', 'Finanzanalyst', 'Reporting', 'Accounting'],
   skills: ['Excel', 'Power BI', 'SQL', 'DATEV', 'excel'], languages: [{ code: 'de', level: 'native' }, { code: 'en', level: 'C1' }, { code: 'xx', level: 'B1' }],
-  years: 2, levels: ['entry', 'mid'], types: ['student'], place: 'Hamburg', maxHours: 20, needsVisa: false, never: ['Vertrieb'],
+  years: 2, levels: ['entry', 'mid'], types: ['student'], place: 'Hamburg', maxHours: 20, needsVisa: false, never: ['Vertrieb'], lacks: ['Führerschein', 'Excel'],
   why: 'You study business administration and prepare monthly cost reports at Hansa Freight Services.',
 };
 const SEARCH_BR = {
   titles: ['Enfermeira'], also: ['Enfermeiro', 'Enfermeiro assistencial', 'Registered nurse'], skills: ['Curativos', 'Excel'], languages: [{ code: 'pt', level: 'native' }, { code: 'en', level: 'B1' }],
-  years: 3, levels: ['entry', 'mid', 'manager'], types: ['full'], place: 'Belo Horizonte', anywhere: false, maxHours: null, needsVisa: true, never: ['Vendas'], education: 'superior',
+  years: 3, levels: ['entry', 'mid', 'manager'], types: ['full'], place: 'Belo Horizonte', anywhere: false, maxHours: null, needsVisa: true, never: ['Vendas'], lacks: ['CNH'], education: 'superior', course: 'Enfermagem',
   why: 'You have worked as a nurse for three years.',
 };
 
@@ -127,6 +127,8 @@ const between = (text, a, b) => {
 export const requests = [];
 /** task: error or text. The next request for that task fails with the error, or is answered with the text, once. */
 export const failNext = {};
+/** task: function(request) -> text. Answers every request for that task until it is removed again. */
+export const answerWith = {};
 
 export function mockReply(o) {
   const task = o.task || '';
@@ -138,6 +140,9 @@ export function mockReply(o) {
     if (typeof error === 'string') return error;
     throw error;
   }
+  if (answerWith[task]) return answerWith[task](o);
+  // Without a test that says what it should think of the adverts, it has no opinion, and the rules of the Radar decide.
+  if (task === 'match') return JSON.stringify({ limits: [], ads: (o.user.match(/^### \d+$/gm) || []).map((_, i) => ({ n: i + 1, is: '', task: '', work: '', against: [], for: [] })) });
   if (task === 'ping') return between(o.user, '"sum":\n', '\n\n').replace('"sum": 0', '"sum": 42');
   if (task === 'check') {
     // Finds whatever a test has planted: a sentence with the word "erfunden" goes too far from that word on.

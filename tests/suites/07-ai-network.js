@@ -190,6 +190,13 @@ T.run('07-ai-network', async () => {
     ok('Gemini: a wrong key is called a wrong key', bad.kind === 'auth' && /rejected the API key/.test(bad.message), bad.message);
     const day = await gem('g-day');
     ok('Gemini: the daily limit is not mistaken for a short pause', day.kind === 'quota' && day.until > Date.now(), day.message);
+    const learned = await mod('ai/notes.js');
+    const many = () => learned.noteOf({ id: 'gemini', model: 'g-day' }).perDay;
+    const before = [many(), client.activeConfig().perDay];
+    await learned.forgetNotes('anthropic');
+    const kept = many();
+    await learned.forgetNotes('gemini');
+    eq('and how many requests a day it allows is remembered, until the provider gets a new key', [...before, kept, many()], [20, 20, 20, undefined]);
     const plan = await gem('g-plan');
     ok('Gemini: a model outside the free plan is named as that', plan.kind === 'plan' && /plan at Google Gemini does not include this model/.test(plan.message) && !/metric/.test(plan.message), plan.message);
     await use('anthropic', 'claude-test');

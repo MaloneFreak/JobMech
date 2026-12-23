@@ -10,6 +10,7 @@ import { boardFromUrl } from '../radar/companies.js';
 import { townNames } from '../radar/places.js';
 import { COUNTRIES, CODES, EDUCATION, countryOf } from '../radar/countries.js';
 import { GRADES } from '../radar/grades.js';
+import { PER_BATCH, PER_SEARCH, PER_DAY } from '../radar/reader.js';
 import { typesOf, LANGUAGES, LEVELS, normalizeProfile, fromDetails, whatChanged, missing, saveKey, removeKey, keyInfo } from '../radar/profile.js';
 import { tr } from '../i18n.js';
 
@@ -163,6 +164,9 @@ function searchForm(p) {
   let visa = p.needsVisa;
   let { pcd } = p;
   const education = h('select.select', { 'aria-label': tr('Education') }, h('option', { value: '', selected: !p.education }, tr('Not stated')), EDUCATION.map((e) => h('option', { value: e.id, selected: e.id === p.education }, e.label)));
+  const course = h('input.input', { type: 'text', value: p.course, placeholder: land.ui.course, maxlength: 80, spellcheck: 'false', 'aria-label': tr('Course') });
+  const lacks = chipsEditor(p.lacks, { placeholder: land.ui.lacks, max: 12, label: tr('What you do not have') });
+  let { reader } = p;
   let agencies = p.never.agencies;
   const words = chipsEditor(p.never.words, { placeholder: land.ui.never, max: 30, label: tr('Words to avoid') });
   const companies = chipsEditor(p.never.companies, { placeholder: tr('Name of the employer'), max: 100, label: tr('Employers to avoid') });
@@ -180,13 +184,18 @@ function searchForm(p) {
     section(tr('You'), 'you',
       field(tr('Languages'), langs.el, land.assumed ? tr('Ads that ask for more than you have go to the weaker matches. Portuguese only needs an entry if it is not your first language.') : tr('Ads that ask for more than you have go to the weaker matches.')),
       field(tr('Skills'), skills.el, tr('Tools, methods and licences an ad would name. Each one found in an ad raises its score.')),
+      field(tr('What you do not have'), lacks.el, tr('Ads that insist on one of these go to the weaker matches.')),
       h('div.grid-2', field(tr('Years of experience in these jobs'), years), field(tr('Most hours per week'), hours)),
-      land.education ? field(tr('Education'), education, tr('Ads that insist on more go to the weaker matches.')) : null,
+      land.education ? h('div.grid-2', field(tr('Education'), education, tr('Ads that insist on more go to the weaker matches.')), field(tr('Course'), course, tr('Internships for other courses only are left out.'))) : null,
       land.visa ? switchEl(visa, (v) => { visa = v; }, tr('I need an employer who helps with a visa or work permit')) : null,
       land.education ? switchEl(pcd, (v) => { pcd = v; }, tr('Include jobs reserved for people with disabilities (PcD)')) : null),
-    section(tr('Never show'), 'never',
-      field(tr('Words in the job title'), words.el), field(tr('Employers'), companies.el),
+    section(tr('What you do not want'), 'never',
+      field(tr('Words to avoid'), words.el, tr('An ad with one of them in its title is left out. If only the text shows that the work is about that, it goes to the weaker matches.')), field(tr('Employers'), companies.el),
       switchEl(agencies, (v) => { agencies = v; }, tr('Leave out staffing agencies'))),
+    section(tr('A second look by your AI engine'), 'reader',
+      h('div', switchEl(reader, (v) => { reader = v; }, tr('Let my AI engine read the ads that look best')),
+        h('div.small.muted.mt-4', tr('It knows your wishes, your CV and the memory, tells what the work really is and what speaks against it, and puts the ads in order. Without it, fixed rules do that alone.')),
+        h('div.small.muted.mt-4', tr`One request covers up to ${PER_BATCH} ads. At most ${PER_SEARCH} are read per search and ${PER_DAY} a day; ${PER_SEARCH} of them take about as much as writing one application.`))),
     section(tr('Where to look'), 'sources', sources.el,
       h('div', switchEl(auto, (v) => { auto = v; }, tr`Search by itself every ${engine.EVERY_HOURS} hours while JobMech is open`),
         h('div.small.muted.mt-4', tr('It can also search with the window closed and tell you about new jobs: Settings, Background and reminders.')))));
@@ -195,7 +204,7 @@ function searchForm(p) {
   return {
     el,
     get: () => normalizeProfile({
-      ...p, on: true, auto, titles: titles.get(), also: also.get(), levels: levels.get(), types: types.get(), ...where.get(), languages: langs.get(), skills: skills.get(), education: education.value, pcd,
+      ...p, on: true, auto, titles: titles.get(), also: also.get(), levels: levels.get(), types: types.get(), ...where.get(), languages: langs.get(), skills: skills.get(), lacks: lacks.get(), education: education.value, course: course.value, pcd, reader,
       years: num(years), maxHours: num(hours), needsVisa: visa, never: { words: words.get(), companies: companies.get(), agencies }, ...sources.get(),
     }),
   };
@@ -264,7 +273,7 @@ function fillCard({ land, get, set, shell, note = null, done = null, onFill = ()
   return { el, stop: () => { if (ctrl) ctrl.abort(); } };
 }
 
-const wishHint = (land) => (land.visa ? tr('Your own words, in any language: languages, hours, visa, what you do not want.') : tr('Your own words, in any language: languages, hours, education, what you do not want.'));
+const wishHint = (land) => (land.visa ? tr('Your own words, in any language: pay, hours, visa, what you do not want. The AI engine goes by them when it reads the ads.') : tr('Your own words, in any language: pay, hours, studies, what you do not want. The AI engine goes by them when it reads the ads.'));
 const wishField = (land, value) => { const t = h('textarea.textarea.selectable', { rows: 3, placeholder: land.ui.wishes, 'aria-label': tr('Anything else that matters?') }); t.value = value; return t; };
 
 /** The full form with that card above it. `ask`: with a field for the user's own words. */
@@ -352,7 +361,7 @@ export async function setupView(root, shell) {
     frame(tr('Find jobs with the Radar'), tr('The Radar reads job boards and career pages for you and shows the ads that fit.'),
       h('div.col', field(tr('Where do you want to work?'), lands, tr('Each country has a search of its own. You can add the other one later.')), known ? h('div.notice.ok', ic('check', 16), h('div', tr('JobMech already knows your background. Update it here if something is missing.'))) : null,
         story.textarea, story.zone, story.chips, story.input,
-        h('div.tiny.muted', tr('Your background stays on this computer. Job boards never see it: they are only asked for job titles, places and kinds of job.'))),
+        h('div.tiny.muted', tr('Only your own AI engine reads your background. Job boards never see it: they are only asked for job titles, places, kinds of job and, for internships in Brazil, your course.'))),
       others().length ? h('button.btn.btn-ghost', { onclick: () => shell.navigate('radar', { country: others()[0] }) }, ic('arrowLeft', 16), tr`Back to ${tr(COUNTRIES[others()[0]].name)}`) : null, h('div.grow'), next);
   }
 
