@@ -179,7 +179,7 @@ T.run('18-follow-up', async () => {
   byText('.overlay .btn', 'Continue').click();
   ok('Continue takes the CV over', await waitFor(() => /Kept from the last attempt/.test(($('.overlay') || {}).textContent || '')), ($('.overlay') || {}).textContent);
   ok('and finishes the rest', await run);
-  eq('for the price of the letter and the editing alone', [requests.map((r) => r.task), !!half.cv, !!half.letter], [['letter', 'edit'], true, true]);
+  eq('for the price of what was still missing', [requests.map((r) => r.task), !!half.cv, !!half.letter], [['letter', 'edit', 'check'], true, true]);
   eq('nothing unfinished is left behind', await host.store.exists(`unfinished/${half.id}.json`), false);
 
   const once = await make('Changed meanwhile', { cv: null, letter: null });
@@ -194,7 +194,7 @@ T.run('18-follow-up', async () => {
   once.extraNotes = pattern.extraNotes;
   const stages = [];
   await pipeline.generateDocuments(once, { fresh: true, onStage: (id, st) => stages.push(id + ' ' + st) });
-  eq('"Write everything again" starts from nothing', stages, ['cv run', 'cv done', 'letter run', 'letter done', 'edit run', 'edit done']);
+  eq('"Write everything again" starts from nothing', stages, ['cv run', 'cv done', 'letter run', 'letter done', 'edit run', 'edit done', 'check run', 'check done']);
 
   // ---------------------------------------------------------------- messages to the employer
   await main.navigate('studio', { id: half.id, tab: 'interview', part: 'messages', kind: 'thanks' });

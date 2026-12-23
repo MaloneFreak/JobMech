@@ -2,18 +2,21 @@
 // Claude models nothing is hard-coded: the app asks each provider for its current models.
 import { http } from '../host.js';
 import { tr } from '../i18n.js';
+import { readTrouble, describeTrouble } from './trouble.js';
 
 export const PROVIDERS = {
   openrouter: {
     id: 'openrouter', name: 'OpenRouter', kind: 'openai', key: true, tag: tr('Free models'),
     base: 'https://openrouter.ai/api/v1', host: 'openrouter.ai', keyUrl: 'https://openrouter.ai/keys',
     blurb: tr('One key, hundreds of models, several of them free.'),
-    help: tr('Free models are limited to roughly 20 requests a minute and 50 a day. One application uses about 4 requests.'),
+    help: tr('Free models are limited to roughly 20 requests a minute and 50 a day. One application uses about 5 requests.'),
   },
   gemini: {
     id: 'gemini', name: 'Google Gemini', kind: 'gemini', key: true, tag: tr('Free tier'),
     base: 'https://generativelanguage.googleapis.com/v1beta', host: 'generativelanguage.googleapis.com', keyUrl: 'https://aistudio.google.com/apikey',
     blurb: tr('Free tier through Google AI Studio. Fast and strong in many languages.'),
+    help: tr('The Flash models are free up to a daily limit. The Pro models usually need a paid plan.'),
+    firstModel: 'gemini-flash-latest',
   },
   groq: {
     id: 'groq', name: 'Groq', kind: 'openai', key: true, tag: tr('Free tier'),
@@ -25,11 +28,12 @@ export const PROVIDERS = {
     id: 'anthropic', name: 'Anthropic Claude', kind: 'anthropic', key: true, tag: tr('Paid'),
     base: 'https://api.anthropic.com/v1', host: 'api.anthropic.com', keyUrl: 'https://console.anthropic.com/settings/keys',
     blurb: tr('Excellent writing quality and careful with facts.'),
-    defaultModel: 'claude-opus-5-5',
+    help: tr('Opus 5.6 and Fable 5.2 need an account that lets Anthropic keep requests for 30 days, which is the normal setting.'),
+    defaultModel: 'claude-opus-5-6',
     known: [
-      { id: 'claude-opus-5-5', label: tr('Claude Opus 5.5 (recommended)') },
+      { id: 'claude-opus-5-6', label: tr('Claude Opus 5.6 (recommended)') },
       { id: 'claude-fable-5-2', label: tr('Claude Fable 5.2 (most capable, pricier)') },
-      { id: 'claude-sonnet-5-5', label: tr('Claude Sonnet 5.5 (faster, cheaper)') },
+      { id: 'claude-sonnet-5-6', label: tr('Claude Sonnet 5.6 (faster, cheaper)') },
       { id: 'claude-haiku-5-5', label: tr('Claude Haiku 5.5 (fastest, cheapest)') },
     ],
   },
@@ -81,6 +85,12 @@ function authHeaders(id) {
 
 const NOT_CHAT = /embed|whisper|tts|dall-e|image|audio|realtime|moderation|transcri|rerank|guard|speech|sora|veo|imagen|aqa|ocr|voxtral/i;
 
+// Gemini lists its painters, singers and agents next to the models that write.
+const NOT_A_WRITER = /banana|lyria|antigravity|deep-research|robotic|computer-use|customtools|omni|transcribe/i;
+
+// First the names that always point to the newest model of a kind, those with a free plan ahead of the others.
+const geminiRank = (id) => ({ 'gemini-flash-latest': 0, 'gemini-flash-lite-latest': 1, 'gemini-pro-latest': 2 }[id] ?? (/^gemini-\d/.test(id) ? 3 : 4));
+
 /** Asks the provider which models exist right now. Returns [{ id, label, free, ctx, json }]. */
 export async function listModels(id, settings, hasKey) {
   const p = PROVIDERS[id];
@@ -89,7 +99,7 @@ export async function listModels(id, settings, hasKey) {
   const secret = p.key && hasKey ? id : '';
   const get = async (url, headers = {}) => {
     const r = await http({ url, method: 'GET', headers, secret, timeoutMs: 20000 });
-    if (r.status >= 400) throw new Error(describeHttpError(r.status, r.body, p.name));
+    if (r.status >= 400) throw new Error(describeHttpError(r.status, r.body, p.name, id, r.headers));
     return JSON.parse(r.body || '{}');
   };
 
@@ -119,9 +129,9 @@ export async function listModels(id, settings, hasKey) {
   if (p.kind === 'gemini') {
     const j = await get(base + '/models?pageSize=200', authHeaders(id));
     return (j.models || [])
-      .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent') && !NOT_CHAT.test(m.name))
+      .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent') && !NOT_CHAT.test(m.name) && !NOT_A_WRITER.test(m.name))
       .map((m) => ({ id: String(m.name).replace(/^models\//, ''), label: m.displayName || m.name, ctx: m.inputTokenLimit || 0 }))
-      .sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
+      .sort((a, b) => geminiRank(a.id) - geminiRank(b.id) || b.id.localeCompare(a.id, undefined, { numeric: true }));
   }
 
   // OpenAI-compatible
@@ -143,25 +153,22 @@ export async function listModels(id, settings, hasKey) {
   return list;
 }
 
-/** Turns a provider's HTTP error into one plain sentence. */
-export function describeHttpError(status, body, name = tr('The AI provider')) {
-  let msg = '';
-  try {
-    const j = JSON.parse(body);
-    const e = j.error || j;
-    msg = typeof e === 'string' ? e : (e.message || (e.error && e.error.message) || j.message || '');
-    if (e.metadata && e.metadata.raw) msg += ' ' + String(e.metadata.raw).slice(0, 200);
-  } catch { msg = String(body || '').slice(0, 300); }
-  msg = String(msg).replace(/\s+/g, ' ').trim();
-  const tail = msg ? ` (${msg.slice(0, 260)})` : '';
-  if (status === 401 || status === 403) return tr`${name} rejected the API key. Check it in Settings.${tail}`;
-  if (status === 402) return tr`${name} says the account has no credit left.${tail}`;
-  if (status === 404) return tr`${name} does not know this model. Pick another one in Settings.${tail}`;
-  if (status === 413) return tr`${name} rejected the request because it exceeded the model's token limit.${tail}`;
-  if (status === 429) return tr`${name} is rate limiting requests right now. Wait a minute or pick another model.${tail}`;
-  if (status >= 500) return tr`${name} is having trouble at the moment (error ${status}). Try again shortly.${tail}`;
-  return tr`${name} returned an error ${status}.${tail}`;
+/** Models that can stand in for the chosen one at no extra cost, best first. Empty where JobMech cannot tell. */
+export function suggestBackups(id, list, model) {
+  const others = list.filter((m) => m.id !== model);
+  if (id === 'openrouter' && /:free$/.test(model)) {
+    const size = (m) => Math.max(0, ...[...m.id.matchAll(/(\d+(?:\.\d+)?)b\b/g)].map((x) => +x[1]));
+    return others.filter((m) => m.free && /:free$/.test(m.id) && m.ctx >= 32000 && m.json !== false && size(m) >= 20).sort((a, b) => size(b) - size(a)).slice(0, 3).map((m) => m.id);
+  }
+  if (id === 'gemini') {
+    const flash = others.filter((m) => /^gemini-[\d.]+-flash$/.test(m.id)).map((m) => m.id);         // newest first; -latest usually is the first of them
+    return ['gemini-flash-latest', ...flash.slice(1, 2), 'gemini-flash-lite-latest'].filter((m) => others.some((x) => x.id === m)).slice(0, 3);
+  }
+  return [];
 }
+
+/** Turns a provider's HTTP error into one plain sentence. */
+export const describeHttpError = (status, body, name = tr('The AI provider'), id = '', headers = {}) => describeTrouble(readTrouble(status, headers, body, id), name, status);
 
 /** Suggested local models, smallest first. `ram` is the memory (GB) a model needs to run acceptably. */
 export const LOCAL_MODELS = [

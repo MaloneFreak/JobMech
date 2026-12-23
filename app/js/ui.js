@@ -69,7 +69,7 @@ export function toast(message, { type = 'ok', action = null, ms = 4200 } = {}) {
     h('div.grow', message),
     action ? h('button.act', { onclick: () => { action.fn(); t.remove(); } }, action.label) : null);
   toastHost.appendChild(t);
-  setTimeout(() => { t.style.transition = 'opacity .25s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 260); }, type === 'bad' ? Math.max(ms, 7000) : ms);
+  setTimeout(() => { t.style.transition = 'opacity .25s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 260); }, type === 'bad' ? Math.max(ms, 7000, String(message).length * 65) : ms);
   return t;
 }
 

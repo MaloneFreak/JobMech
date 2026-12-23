@@ -38,7 +38,7 @@ T.run('02-compose-generate', async () => {
   eq('answers are saved with their state', app.answers.map((a) => a.state), ['answered', 'none', 'skipped']);
 
   byText('.actionbar .btn', 'Write my CV and cover letter').click();
-  ok('the progress dialog lists the three stages', await waitFor(() => $$('.overlay .gs').length === 3));
+  ok('the progress dialog lists the four stages', await waitFor(() => $$('.overlay .gs').length === 4));
   ok('the studio opens when the documents are ready', await waitFor(() => window.__studio && $('.studio .sheet-wrap'), 30000), ($('.overlay') || { textContent: '' }).textContent.slice(0, 300));
 
   app = await store.getApp(id);

@@ -91,6 +91,7 @@ while ($true) {
       # Gupy's server for candidates: JSON-RPC in, one event out. Everything it knows is in one list.
       if ($rest -eq 'gupy') { $asked[$asked.Count - 1] = "$path $body"; $rpc = ($body | ConvertFrom-Json).params; $rest = $(if ($rpc.name -eq 'get_job_by_id') { "gupy-job-$($rpc.arguments.id)" } elseif ($rpc.arguments.offset -gt 0) { 'gupy-empty' } else { 'gupy-list' }) }
       if ($rest -match '^down/') { Send-Json $stream 503 '{}'; continue }
+      if ($rest -match '^once/(.+)$') { $rest = $Matches[1]; if (-not $seen.ContainsKey('radar once')) { $seen['radar once'] = 1; Send-Json $stream 502 '{}'; continue } }
       if ($rest -match 'jobdetails/(.+)$') { $rest = 'ba/job-' + [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[1])) }
       elseif ($rest -match '^ba/' -and $q -match 'size=1(&|$)') { $rest = $(if ($q -match 'wo=2') { 'ba/place-known' } else { 'ba/place-unknown' }) }
       elseif ($rest -match '^ba/') { $rest = 'ba/list' }
@@ -112,13 +113,47 @@ while ($true) {
     # ---- Ollama
     if ($path -eq '/api/version') { Send-Json $stream 200 '{"version":"0.0.0-fake"}'; continue }
     if ($path -eq '/api/tags') { Send-Json $stream 200 '{"models":[{"name":"fake-local:latest","size":1234567890,"details":{"parameter_size":"1B"}}]}'; continue }
+    if ($path -eq '/api/show') { Send-Json $stream 200 '{"model_info":{"general.architecture":"fake","fake.context_length":8192}}'; continue }
     if ($path -eq '/api/chat') {
+      $why = $(if ($model -eq 'fake-long') { ',"done_reason":"length"' } else { '' })
       Send-Raw $stream "HTTP/1.1 200 OK`r`nContent-Type: application/x-ndjson`r`nConnection: close`r`n`r`n"
       foreach ($piece in '{\"engine\":', '\"ollama\",', '\"ok\":true}') {
         Send-Raw $stream ('{"model":"fake-local","message":{"role":"assistant","content":"' + $piece + '"},"done":false}' + "`n")
         Start-Sleep -Milliseconds 30
       }
-      Send-Raw $stream ('{"model":"fake-local","message":{"role":"assistant","content":""},"done":true}' + "`n")
+      Send-Raw $stream ('{"model":"fake-local","message":{"role":"assistant","content":""},"done":true' + $why + '}' + "`n")
+      continue
+    }
+
+    # ---- Google Gemini. The model is part of the address, and its name picks the answer.
+    if ($path -match '^/gemini/models/([\w-]+):streamGenerateContent') {
+      $model = $Matches[1]
+      if ($model -eq 'g-badkey') { Send-Json $stream 400 '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}'; continue }
+      if ($model -eq 'g-day') { Send-Json $stream 429 '{"error":{"code":429,"message":"You exceeded your current quota. Please retry in 43.2s.","status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier","quotaValue":"20"}]},{"retryDelay":"43s"}]}}'; continue }
+      if ($model -eq 'g-plan') { Send-Json $stream 429 '{"error":{"code":429,"message":"You exceeded your current quota.\n* Quota exceeded for metric: free_tier_requests, limit: 0, model: g-plan","status":"RESOURCE_EXHAUSTED"}}'; continue }
+      Send-Raw $stream "HTTP/1.1 200 OK`r`nContent-Type: text/event-stream`r`nConnection: close`r`n`r`n"
+      Send-Raw $stream ('data: {"candidates":[{"content":{"parts":[{"text":"private notes","thought":true}]}}]}' + "`n`n")
+      Send-Raw $stream ('data: {"candidates":[{"content":{"parts":[{"text":"{\"ok\":true,"}]}}]}' + "`n`n")
+      if ($model -eq 'g-late') {
+        if (-not $seen.ContainsKey($model)) { $seen[$model] = 0 }
+        $seen[$model]++
+        if ($seen[$model] -eq 1) { Send-Raw $stream ('{' + "`n" + '  "error": {' + "`n" + '    "code": 503,' + "`n" + '    "message": "This model is currently experiencing high demand.",' + "`n" + '    "status": "UNAVAILABLE"' + "`n" + '  }' + "`n" + '}' + "`n"); continue }
+      }
+      $end = $(if ($model -eq 'g-recite') { 'RECITATION' } elseif ($model -eq 'g-full') { 'MAX_TOKENS' } else { 'STOP' })
+      Send-Raw $stream ('data: {"candidates":[{"content":{"parts":[{"text":"\"key\":\"' + $headers['x-goog-api-key'] + '\"}"}]},"finishReason":"' + $end + '"}],"modelVersion":"g-real"}' + "`n`n")
+      continue
+    }
+
+    # ---- Anthropic Claude
+    if ($path -eq '/anthropic/messages') {
+      if (-not $seen.ContainsKey($model)) { $seen[$model] = 0 }
+      $seen[$model]++
+      Send-Raw $stream "HTTP/1.1 200 OK`r`nContent-Type: text/event-stream`r`nConnection: close`r`n`r`n"
+      Send-Raw $stream ('event: message_start' + "`n" + 'data: {"type":"message_start","message":{"model":"' + $model + '"}}' + "`n`n")
+      Send-Raw $stream ('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"{\"ok\":true,"}}' + "`n`n")
+      if ($seen[$model] -eq 1) { Send-Raw $stream ('event: error' + "`n" + 'data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}' + "`n`n"); continue }
+      Send-Raw $stream ('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"\"call\":' + $seen[$model] + '}"}}' + "`n`n")
+      Send-Raw $stream ('data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}' + "`n`n" + 'data: {"type":"message_stop"}' + "`n`n")
       continue
     }
 
@@ -138,6 +173,11 @@ while ($true) {
       if ($model -eq 'fake-413') { Send-Json $stream 413 '{"error":{"message":"Request too large for model fake-413 on tokens per minute (TPM): Limit 8000, Requested 9400."}}'; continue }
       if ($model -eq 'fake-429' -and $seen[$model] -eq 1) { Send-Json $stream 429 '{"error":{"message":"Slow down"}}' "Retry-After: 1`r`n"; continue }
       if ($model -eq 'fake-400' -and $body -match '"response_format"|"temperature"') { Send-Json $stream 400 '{"error":{"message":"Unsupported parameter"}}'; continue }
+      if ($model -eq 'fake-temp' -and $body -match '"temperature"') { Send-Json $stream 400 '{"error":{"message":"Unsupported value: temperature is not supported with this model."}}'; continue }
+      if ($model -eq 'fake-down') { Send-Json $stream 503 '{"error":{"message":"No instances available"}}'; continue }
+      if ($model -eq 'fake-daily') { Send-Json $stream 429 ('{"error":{"message":"Rate limit exceeded: free-models-per-day","code":429,"metadata":{"headers":{"X-RateLimit-Limit":"50","X-RateLimit-Remaining":"0","X-RateLimit-Reset":"' + [long]([DateTime]::UtcNow.AddHours(5) - [DateTime]'1970-01-01').TotalMilliseconds + '"}}}}'); continue }
+      if ($model -eq 'fake-silent') { Start-Sleep -Milliseconds 2600; continue }
+      if ($body -match 'You are a connection test' -and $model -eq 'fake-large') { $answer = '{"answer":"OK","text":"Gr' + [char]0xFC + [char]0xDF + 'e aus S' + [char]0xE3 + 'o Paulo, o' + [char]0xF9 + ' ' + [char]0xE7 + 'a va","sum":42}' }
       if ($model -eq 'fake-nostream') {
         Send-Json $stream 200 ('{"choices":[{"message":{"role":"assistant","content":"' + (Escape-Json $answer) + '"},"finish_reason":"stop"}]}')
         continue
@@ -153,6 +193,14 @@ while ($true) {
       } elseif ($model -eq 'fake-think') {
         Send-Raw $stream ('data: {"choices":[{"delta":{"reasoning":"hmm"}}]}' + "`n`n")
         Send-Raw $stream ('data: {"choices":[{"delta":{"content":"<think>private notes</think>' + (Escape-Json $answer) + '"}}]}' + "`n`n")
+      } elseif ($model -eq 'fake-only-thinks') {
+        Send-Raw $stream ('data: {"choices":[{"delta":{"reasoning":"hmm"}}]}' + "`n`n" + 'data: {"choices":[{"delta":{},"finish_reason":"length"}]}' + "`n`n" + 'data: [DONE]' + "`n`n")
+        continue
+      } elseif ($model -eq 'fake-cut' -or $model -eq 'fake-endless' -or ($model -match '^fake-(cut|fail)-once$' -and $seen[$model] -eq 1)) {
+        if ($model -ne 'fake-endless') { $answer = $answer.Substring(0, 20) }
+        Send-Raw $stream ('data: {"choices":[{"delta":{"content":"' + (Escape-Json $answer) + '"}}]}' + "`n`n")
+        if ($model -eq 'fake-fail-once') { Send-Raw $stream ('data: {"error":{"code":502,"message":"Upstream went away"},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}' + "`n`n") }
+        continue
       } else {
         $chunk = 12
         for ($i = 0; $i -lt $answer.Length; $i += $chunk) {

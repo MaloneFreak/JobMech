@@ -1,6 +1,8 @@
 // Runs the writing pipeline behind a progress dialog, and stores what the candidate told us in memory.
 import { h, ic, mount, clear, openOverlay } from '../ui.js';
 import { generateDocuments, finishedParts } from '../ai/pipeline.js';
+import { FIX_IN_SETTINGS } from '../ai/client.js';
+import { navigate } from '../main.js';
 import { state, saveApp, addFacts, addGaps, saveMemory, activeSample } from '../store.js';
 import { isoDate } from '../util.js';
 import { country } from '../countries.js';
@@ -21,7 +23,8 @@ export function runGeneration(app) {
     const steps = [
       { id: 'cv', label: tr('Writing your CV'), sub: tr`${tr(ct.name)} format, in ${inline(tr(lang))}` },
       { id: 'letter', label: tr('Writing your cover letter'), sub: tr('Matched to the posting, one page') },
-      { id: 'edit', label: tr('Editing'), sub: tr`${activeSample() ? tr('Your writing style') : tr('Human voice')}, and every claim checked against your material` },
+      { id: 'edit', label: tr('Editing'), sub: activeSample() ? tr('Closer to your own writing style') : tr('Plain wording, no stock phrases') },
+      { id: 'check', label: tr('Checking the facts'), sub: tr('Every claim is compared with your material') },
     ];
     const rows = {};
     const list = h('div.gen-steps');
@@ -111,6 +114,7 @@ export function runGeneration(app) {
         if (where) status.append(h('div.soft.mt-4', { style: { color: 'var(--ink-2)' } }, where));
         mount(foot,
           h('button.btn', { onclick: () => close(false) }, tr('Close')),
+          FIX_IN_SETTINGS.test(e && e.kind) ? h('button.btn', { onclick: () => { close(false); navigate('settings', { tab: 'ai' }); } }, tr('Open Settings')) : null,
           h('button.btn.btn-primary', { onclick: () => start() }, ic('refresh', 15), parts ? tr('Continue') : tr('Try again')));
       }
     };

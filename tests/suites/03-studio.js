@@ -20,10 +20,11 @@ T.run('03-studio', async () => {
   ok('the page shows the candidate and the German date format', sheetText.includes('Lena Brandt') && sheetText.includes('10/2024 - heute') && sheetText.includes('Geburtsdatum: 17.04.2003'), sheetText.slice(0, 400));
   eq('the first three checks pass', $$('.inspector .qrow').slice(0, 2).map((r) => r.classList.contains('ok')), [true, true]);
   const flags = st.ui.quality.flags;
-  ok('a tool the candidate never named is flagged for checking', flags.length === 1 && flags[0].kind === 'claim' && flags[0].match === 'SAP FI/CO', flags);
+  ok('a month the material never names is flagged, an honest "no SAP yet" is not', flags.length === 1 && flags[0].kind === 'date' && flags[0].match === '08/2014', flags);
   eq('keyword coverage is counted', [st.ui.quality.stats.keywordTotal, st.ui.quality.stats.keywordHits > 5], [12, true]);
+  byText('.studio-bar .seg button', 'Letter').click();
   $('.inspector .issue').click();
-  ok('clicking a finding jumps to it in the letter', await waitFor(() => st.ui.mode === 'letter' && $('.sheet-wrap .pulse')));
+  ok('clicking a finding jumps to it in the CV', await waitFor(() => st.ui.mode === 'cv' && $('.sheet-wrap .pulse')));
   byText('.studio-bar .seg button', 'Both').click();
   ok('both documents can be shown side by side', await waitFor(() => $$('.doc-col').length === 2));
   const z0 = st.ui.z;

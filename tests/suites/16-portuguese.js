@@ -147,7 +147,7 @@ T.run('16-portuguese', async () => {
   look('questions');
   eq('country and language are shown in Portuguese, and stored as codes', [$$('.tailor option').some((o) => o.textContent === 'Alemanha' && o.selected), (await store.getApp(id)).country, (await store.getApp(id)).language], [true, 'DE', 'de']);
   btn(tr('Write my CV and cover letter')).click();
-  await waitFor(() => $$('.overlay .gs').length === 3);
+  await waitFor(() => $$('.overlay .gs').length === 4);
   look('writing');
   ok('the documents are written', await waitFor(() => window.__studio && $('.studio .sheet-wrap') && !$('.overlay'), 30000), ($('.overlay') || { textContent: '' }).textContent.slice(0, 300));
   const app = await store.getApp(id);

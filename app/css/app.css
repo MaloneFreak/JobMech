@@ -201,6 +201,9 @@ svg { display: block; flex: none; }
 .chip-bad { background: var(--bad-soft); color: var(--bad); }
 .chip-info { background: var(--info-soft); color: var(--info); }
 .chip-accent { background: var(--accent-soft); color: var(--accent-ink); }
+.chip-x { border: 0; background: transparent; padding: 2px; margin-right: -4px; color: inherit; cursor: pointer; display: inline-grid; place-items: center; border-radius: 4px; }
+.chip-x:hover { background: var(--line); }
+.chip-x svg { width: 11px; height: 11px; }
 .chip-outline { background: transparent; border: 1px solid var(--line-strong); }
 .code-badge { font: 600 10.5px/1 var(--font-mono); letter-spacing: .04em; padding: 3px 5px; border-radius: 4px; background: var(--sunken); color: var(--ink-2); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; }
@@ -430,12 +433,16 @@ svg { display: block; flex: none; }
 .qrow .st svg { width: 11px; height: 11px; }
 .qrow.ok .st { background: var(--ok-soft); color: var(--ok); }
 .qrow.warn .st { background: var(--warn-soft); color: var(--warn); }
+.qrow.info .st { background: var(--sunken); color: var(--ink-3); }
 .qrow.bad .st { background: var(--bad-soft); color: var(--bad); }
 .qrow .d { color: var(--ink-3); font-size: 12px; margin-top: 1px; }
 .issue { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; cursor: pointer; background: var(--surface); }
 .issue:hover { border-color: var(--ink-3); }
 .issue .w { font-weight: 600; }
 .issue .x { color: var(--ink-3); font-size: 12px; margin-top: 2px; }
+.fixed { border-left: 2px solid var(--line); padding: 2px 0 2px 10px; font-size: 12.5px; line-height: 1.45; }
+.fixed .was { color: var(--ink-3); text-decoration: line-through; }
+.fixed .x { color: var(--ink-3); font-size: 12px; margin-top: 2px; }
 .prep-q { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; font-size: 12.5px; background: var(--surface); }
 .prep-q.gap { border-color: var(--warn); }
 .prep-q .num { font: 600 10.5px var(--font-mono); color: var(--ink-3); }

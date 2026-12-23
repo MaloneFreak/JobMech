@@ -123,7 +123,7 @@ const between = (text, a, b) => {
 
 /** The latest requests, so that the tests can check what the AI is told. */
 export const requests = [];
-/** task: error. The next request for that task fails with it, once. */
+/** task: error or text. The next request for that task fails with the error, or is answered with the text, once. */
 export const failNext = {};
 
 export function mockReply(o) {
@@ -133,9 +133,23 @@ export function mockReply(o) {
   if (failNext[task]) {
     const error = failNext[task];
     delete failNext[task];
+    if (typeof error === 'string') return error;
     throw error;
   }
-  if (task === 'ping') return 'OK';
+  if (task === 'ping') return between(o.user, '"sum":\n', '\n\n').replace('"sum": 0', '"sum": 42');
+  if (task === 'check') {
+    // Finds whatever a test has planted: a sentence with the word "erfunden" goes too far from that word on.
+    let fields = {};
+    try { fields = JSON.parse(between(o.user, 'field id -> text)\n', '\n\nThe text fields were')); } catch { /* ignore */ }
+    const problems = [];
+    for (const [field, v] of Object.entries(fields)) {
+      for (const sentence of v.match(/[^.]+\.?/g) || []) {
+        const m = /,? ?(?:und )?erfunden[^.]*/i.exec(sentence);
+        if (m) problems.push({ field, sentence: sentence.trim(), words: [m[0].trim()], closest: 'L4', why: 'Not in the material', fix: /nicht zu retten/.test(sentence) ? '' : sentence.replace(m[0], '').trim() });
+      }
+    }
+    return JSON.stringify({ problems });
+  }
   if (task === 'digest') {
     const chunk = between(o.user, '"""\n', '\n"""');
     return chunk.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12).join('\n') || 'Distilled background.';

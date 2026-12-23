@@ -26,10 +26,13 @@ The app itself speaks English and Brazilian Portuguese.
 - **Writes for the market.** 25 countries plus an international format: paper size, photo or no photo,
   date of birth and nationality where customary, date formats, salutations and closings.
   Documents in English, German, Portuguese, French, Spanish, Italian or Dutch (other languages work too).
-- **Only your real experience.** Every figure and tool in the result is checked against what you provided;
-  anything that cannot be found is flagged for you to verify before sending.
+- **Only your real experience.** JobMech compares employers, job titles, dates, degrees, certificates, language
+  levels, figures and tools with what you provided, and a last AI request goes through the documents claim by
+  claim. A sentence that goes too far is corrected, with the old wording next to it so that you can put it back;
+  whatever is left is flagged for you to verify before sending. The green mark appears only when every claim
+  was really compared.
 - **Sounds like a person.** A second editing pass removes stock phrases, and em and en dashes never
-  survive into a document.
+  survive into a document. An edit that would lose or add a fact is not used.
 - **Sounds like you.** Add a text you wrote yourself (*Memory, Writing style*: PDF, Word or pasted) and
   CVs and letters follow your way of writing. Only the style is used: nothing in that text counts as a
   fact about you, and wording copied from it is flagged.
@@ -38,7 +41,8 @@ The app itself speaks English and Brazilian Portuguese.
 - **PDF and Word.** PDFs are printed from the very pages you see in the preview; `.docx` files are built
   natively and stay editable.
 - **Goes on where it broke off.** If the connection drops or the credit runs out while JobMech writes, the
-  parts that are finished are kept, and the next attempt pays only for the rest.
+  parts that are finished are kept, and the next attempt pays only for the rest. An answer that was cut off is
+  noticed and asked for again, never used as if it were complete.
 - **Memory and tracker.** Your story, confirmed facts and known gaps live in one readable `memory.md`.
   Every application keeps its status (draft, applied, interview, offer, rejected), the date of the interview
   and the day to ask for news. What is due stands above the list, and JobMech reminds you of it.
@@ -125,7 +129,13 @@ JobMech needs a language model and lets you choose where the writing happens:
 | Ollama | Runs on your own computer; JobMech can download suggested models and tells you what your hardware can handle |
 | Custom endpoint | LM Studio or any OpenAI-compatible server |
 
-Model lists are fetched live from each provider, so nothing goes stale.
+Model lists are fetched live from each provider, so nothing goes stale. *Test connection* asks for a small answer
+of the kind JobMech needs and tells you whether the model keeps to the format, how fast it is and, where the provider
+says so, how many free requests are left today.
+
+One application takes about five requests: reading the posting, the CV, the letter, the editing and the fact check.
+You can name up to three **backup models** of the same provider. They step in when the chosen model is overloaded or
+its daily limit is used up, and the *Review* tab shows which model wrote what.
 
 ## Your data
 
@@ -191,7 +201,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1
 ```
 
 The runner builds the program into a temporary folder, starts it on an empty throw-away data folder and
-drives the real window through the debugging port. More than 700 checks, most of them in nineteen suites:
+drives the real window through the debugging port. More than 750 checks, most of them in twenty suites:
 
 | Suite | What it covers |
 | --- | --- |
@@ -201,7 +211,7 @@ drives the real window through the debugging port. More than 700 checks, most of
 | `04-export` | Real PDF and Word files, opened again and checked (pages, paper size, text, XML) |
 | `05-memory-tracker-settings` | Memory screen, `memory.md` round trip, attachments, tracker, settings |
 | `06-host-guardrails` | What the page may reach on the computer and what it may not |
-| `07-ai-network` | Streaming, key injection, retries, errors, cancel, the Ollama protocol |
+| `07-ai-network` | Streaming, key injection, cut-off answers, retries, daily limits, backup models, cancel, the protocols of Ollama, Gemini and Claude |
 | `08-formats-and-rules` | All 26 formats in two languages each, text hygiene, review rules |
 | `09-migration-v1` | Upgrading a JobMech 1 data folder |
 | `10-interview` | Interview preparation: questions, notes, languages, what the AI is told |
@@ -214,6 +224,7 @@ drives the real window through the debugging port. More than 700 checks, most of
 | `17-robustness` | Damaged files, work that is cancelled or left halfway, broken connections, two things at once, the keyboard |
 | `18-follow-up` | Daily backup, reminders, trash, going on after a failure, messages to the employer, response rate, CSV |
 | `19-radar-precision` | What the Radar must not show or say: other career levels, look-alike jobs, needless warnings |
+| `20-fact-check` | True documents in four languages pass, planted inventions are found, corrections and how to undo them |
 
 At the end the runner causes trouble on purpose: it closes the window in the middle of typing, damages the key
 file, blocks a restore halfway and kills the browser process behind the window. It also closes the window while

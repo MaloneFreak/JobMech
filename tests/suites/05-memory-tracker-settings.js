@@ -25,7 +25,7 @@ T.run('05-memory-tracker-settings', async () => {
   byText('.split-body .btn', 'Add a gap').click();
   type(await waitFor(() => $('.overlay input')), 'No experience with Tableau');
   await dialogClick('Add');
-  ok('a gap can be added by hand', await waitFor(() => store.state.memory.gaps.includes('No experience with Tableau')));
+  ok('a gap can be added by hand', await waitFor(() => store.state.memory.gaps.includes('No experience with Tableau') && byText('.gapchip', 'No experience with Tableau')));
   byText('.gapchip', 'No experience with Tableau').querySelector('button').click();
   ok('a gap can be removed', await waitFor(() => !store.state.memory.gaps.includes('No experience with Tableau')));
 

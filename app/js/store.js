@@ -37,7 +37,7 @@ export function defaultSettings() {
     onboarded: false,
     theme: 'system',
     uiLanguage: '',          // '' follows Windows (i18n.js)
-    ai: { provider: '', models: {}, endpoints: { ollama: 'http://127.0.0.1:11434', custom: 'http://127.0.0.1:1234/v1' }, humanize: true, matchStyle: true },
+    ai: { provider: '', models: {}, endpoints: { ollama: 'http://127.0.0.1:11434', custom: 'http://127.0.0.1:1234/v1' }, humanize: true, factCheck: true, matchStyle: true, backups: {} },
     docs: { palette: 'navy', font: 'calibri', density: 'normal', enDash: false },
     memory: { autoSave: true },
     export: { lastDir: '' },
