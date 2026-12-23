@@ -80,6 +80,17 @@ export function sentences(text) {
   return String(text || '').replace(ABBR, (m) => m.slice(0, -1) + '\u2024').split(/\n+|[•▪●]|(?<=[^\s.\d][^\s.][.!?;])\s+(?=[\p{Lu}\d"„(])/u).map((s) => s.replace(/\u2024/g, '.').replace(/^[\s*#>–\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f\u200d-]+/u, '').trim()).filter(Boolean);
 }
 
+// The words with which an advert says whom it wants. "Levantar requisitos com a área" and "a experiência do cliente" are tasks.
+const DEMANDS = new RegExp([
+  '^requisitos?(?!\\p{L})|requisitos?\\s*:|requisitos? (?:obrigat|m[ií]nim|da vaga|do cargo|necess|desej|e qualifica|t[eé]cnicos)|pr[eé][- ]requisito|qualifica[cç](?:[aã]o|[oõ]es)|escolaridade|perfil (?:desejad|profissional|que)|o que (?:buscamos|esperamos|procuramos|voc[eê] precisa)|voc[eê] (?:precisa|deve|tem|possui)|exig|imprescind[ií]vel|(?<!\\p{L})(?:[eé]|ser[aá]) (?:necess[aá]ri|preciso|desej[aá]vel|obrigat)|necess[aá]rio(?: ter|:)|desej[aá]ve(?:l|is)|diferencia(?:l|is)',
+  '(?:ensino|n[ií]vel|curso|forma[cç][aã]o) (?:superior|m[eé]dio|t[eé]cnic|fundamental|complet|acad[eê]mic|em )|superior (?:completo|incompleto|em |cursando)|gradua[cç]|graduand|cursando|matriculad|bachar|tecn[oó]log[oa] em|estudantes? de|\\bcnh\\b',
+  'experi[eê]ncia (?:\\p{L}+ )?(?:com|em|na|no|nas|nos|pr[eé]via|comprovada|m[ií]nima|anterior|profissional|de \\d)|experi[eê]ncia[.;]?$|viv[eê]ncia (?:com|em|na|no)|(?<!(?:aprend|desenvolv|ampli|adquir|aprofund|compartilh)\\p{L}* (?:\\p{L}+ ){0,3})conhecimentos? (?:\\p{L}+ )?(?:em|de|com|no|na|do|da|sobre|avan[cç]|b[aá]sic|intermedi)|dom[ií]nio (?:d|em)|habilidades?|compet[eê]ncias|no[cç][oõ]es (?:de|em)|ingl[eê]s|pacote office|excel (?:avan|inter|b[aá]s)',
+  'anforderung|voraussetzung|(?:dein|ihr|unser wunsch)[- ]?profil|bringst du|du bringst|sie bringen|bringen sie|qualifikation|abgeschlossene|ausbildung (?:als|zu|im|in)|studium|kenntnisse|erfahrung|du (?:hast|bist)|sie (?:haben|sind)|f[uü]hrerschein|deutsch(?!land)',
+  'requirements?(?!\\p{L})|qualifications?|you (?:have|bring|are|need|will need)|must have|degree|years of|experience (?:in|with|as|of)|skills|knowledge of|fluen|proficien',
+].join('|'), 'iu');
+/** Whether an advert says whom it wants. One that does not was cut off on its way here: what it asks for is unknown. */
+export const namesDemands = (text) => sentences(text).some((s) => DEMANDS.test(s));
+
 // What decides whether somebody can take a job: pay, hours, place and way of working, studies, licences, contract.
 const SUMS = /(?:r\$|€|\beur)\s*\d|\d\s*(?:€|eur\b)|\d\s?h(?:s|rs?|oras?)?(?!\p{L})|\d:\d\d|\d\s*uhr\b/iu;
 const DECIDES = /\bbolsa\b|sal[aá]rio|remunera|gehalt|verg[uü]tung|salary|stipend|hor[aá]rio|carga hor|jornada|\bescala\b|\bturnos?\b|arbeitszeit|schicht|\bhours\b|\bshifts?\b|presencia(?:l|is)\b|h[ií]brid|remot|home[- ]?office|on[- ]?site|hybrid|vor ort|\blocal(?:iza[cç][aã]o)?(?: d[eao] \p{L}+)?\s*:|endere[cç]o|\blocation\b|standort|arbeitsort|einsatzort|cursando|gradua[cç]|(?:ensino|curso|n[ií]vel|forma[cç][aã]o) (?:superior|t[eé]cnic|m[eé]dio)|superior (?:completo|incompleto|em andamento|cursando)|\bcursos?(?:\(\w+\))?\s*:|escolaridade|forma[cç][aã]o acad|semestre|per[ií]odo|studium|\bstudent|ausbildung|abschluss|degree|bachelor|enrolled|\bcnh\b|habilita[cç][aã]o|carteira de|f[uü]hrerschein|driv(?:ing|er)|\bin[ií]cio\b|contrata[cç][aã]o|contrato|\bstart(?:ing)? (?:date|in|on)|eintritt|befrist|\bclt\b|\bpj\b|viage|viajar|reisebereit|\btravel|\bmetas\b|comiss[aã]o/iu;

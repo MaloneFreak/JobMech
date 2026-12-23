@@ -58,6 +58,64 @@ T.run('21-radar-value', async () => {
   ok('the town in the text outranks the one in the heading', far('Belo Horizonte - MG').band === 'weak' && says(far('Belo Horizonte - MG'), 'bad') === 'The text names another town: São Paulo' && /100% presencial em São Paulo/.test(quoted(far('Belo Horizonte - MG'), 'place')), far('Belo Horizonte - MG'));
   eq('and decides alone where the heading names none', far('Brasil').out, 'place');
 
+  // reported: "these two are the same job, and it wants a finished degree", at 91 points and without a word about the degree
+  const tasks = 'Reunir os documentos dos fornecedores e conferir os cadastros antes de cada contrato novo das filiais.\nLevantar os requisitos de cada norma com as áreas e registrar as respostas em um painel.\nMontar os indicadores do programa em Power BI e mostrar os resultados ao comitê todo mês.\nAjudar as filiais a responder às auditorias dentro do prazo.';
+  const degree = tasks + '\nRequisitos:\nSuperior completo em Administração, Direito ou áreas correlatas.\nExcel básico.\nDiferenciais: conhecer os sistemas do grupo.\nBenefícios:\nBolsa de Estudos, Vale-refeição';
+  const passed = (t, p) => judge(src.mended({ title: 'Analista de Compliance Junior', source: 'jsearch', detail: null, kinds: [], text: t }, 'br'), p);
+  const glued = passed(degree.replace(/\n/g, ''));
+  ok('a finished degree is found where the lines of an ad ran together', glued.band === 'weak' && says(glued, 'bad') === 'Asks for a finished degree' && /^Superior completo/.test(quoted(glued, 'education')), glued);
+  const silent = passed(tasks);
+  ok('an ad that arrives without its demands is no strong match and says so', silent.score === 59 && says(silent, 'info').includes('does not say what the job asks for'), silent);
+  ok('one that ends in the middle is an excerpt too, a whole one is not', src.mended({ source: 'jsearch', text: degree.slice(0, 420) + '...' }, 'br').excerpt && ['', ', academia etc...', ' e muito mais…'].every((end) => !src.mended({ source: 'jsearch', text: degree + end }, 'br').excerpt));
+  // reported: "it is on the Radar, but I find it nowhere": a copy of the ad with the wrong town, broken off right before what it asks for
+  const longTasks = [tasks, 'Reunir as informações de suporte necessárias para os relatórios do comitê.', 'Desenvolver aos poucos um conhecimento próprio das rotinas de cada filial.', ...['Vitória', 'Natal', 'Palmas', 'Macapá', 'Belém', 'Manaus', 'Cuiabá'].map((t) => tasks.replaceAll('filiais', 'filiais de ' + t))].join('\n');
+  const broken = passed(longTasks + '\nAcompanhar os projetos da área e');
+  ok('a long ad that breaks off before its demands is an excerpt as well', longTasks.length > 2500 && broken.score === 59 && says(broken, 'info').includes('does not say what the job asks for') && src.mended({ source: 'jsearch', text: degree + '\nAcompanhar os projetos da área e' }, 'br').excerpt, broken);
+  ok('a stray word on a line of its own is no broken sentence', !src.mended({ source: 'jsearch', text: degree + '\nna' }, 'br').excerpt);
+  const moved = passed(degree + '\nAmbiente de trabalho:\nEscritório localizado em São Paulo (Centro)');
+  ok('and a copy that puts the job in the wrong town is found out by its own text', moved.band === 'weak' && says(moved, 'bad').includes('The text names another town: São Paulo'), moved);
+  const unsaid = passed(degree, { education: '' });
+  ok('who has not said how far they have studied is told that the ad wants a degree', unsaid.band === 'strong' && says(unsaid, 'info').includes('Asks for a finished degree: say in your search how far you have studied'), unsaid);
+  eq('graduates are not bothered with it', passed(degree, { education: 'superior' }).reasons.filter((r) => r.about === 'education'), []);
+  table('an ad says whom it wants, or only what there is to do', [
+    ['Requisitos: Excel', true], ['Realizar o levantamento de requisitos com as áreas', false], ['Cursando Administração', true], ['Experiência com auditoria', true], ['Melhorar a experiência do cliente', false], ['Conhecimentos em BPMN', true],
+    ['É necessário ter carro', true], ['Reunir as informações de suporte necessárias para o relatório', false], ['Desenvolver aos poucos um conhecimento próprio das rotinas da área', false],
+    ['Dein Profil: Erfahrung im Einkauf', true], ['Wir sind in ganz Deutschland zu Hause', false], ['You have worked with SAP', true], ['Plan and run the weekly meeting', false],
+  ], (t) => text.namesDemands(t));
+
+  const twins = await mod('radar/twins.js');
+  const at = (title, more = {}) => ({ title, company: 'COMERCIAL MODELO MINAS LTDA', place: 'Belo Horizonte, Minas Gerais', source: 'jsearch', text: tasks, ...more });
+  const other2 = 'Conciliar contas, emitir notas fiscais e preparar os pagamentos da semana para a diretoria financeira do grupo, com relatórios diários de caixa, controle de contratos e arquivo dos documentos.';
+  const pair = (a, b, more = {}, first = {}) => { const [x, y] = [at(a, first), at(b, { source: 'adzuna', company: 'Comercial Modelo Minas', ...more })]; return twins.sameJob(x, y, 'br') && twins.sameJob(y, x, 'br'); };
+  table('the same job on two boards is recognised, another one is not', [
+    ['Analista de Compliance Junior - Conhecimento em Power BI', 'Analista de Compliance Junior', {}, true],
+    ['Analista de Compliance Jr (Híbrido)', 'Vaga de Analista de Compliance Júnior', { text: other2 }, true],
+    ['Analista de Compliance Júnior - Belo Horizonte/MG', 'ANALISTA COMPLIANCE JUNIOR', {}, true],
+    ['Analista de Compliance Junior', 'Analista de Compliance Junior - BH e região', { text: other2 }, true],
+    ['Analista de Compliance Junior', 'Analista de Compliance Pleno', {}, false],
+    ['Analista de Compliance', 'Analista de Compliance Junior', {}, false],
+    ['Analista de Compliance Junior', 'Analista de Compliance Junior - Vaga afirmativa para mulheres', {}, false],
+    ['Analista de Compliance Junior', 'Analista de Compliance Junior - Contas a Pagar', {}, false],
+    ['Analista de Compliance Junior', 'Analista de Compliance Junior - Filiais', {}, true],
+    ['Analista de Compliance Junior', 'Analista de Compliance Junior - Filiais', { text: other2 }, false],
+    ['Analista de Compliance Junior - Filiais', 'Analista de Compliance Junior - Matriz', {}, false],
+    ['Analista de Compliance Junior', 'Analista de Compliance Junior', { place: 'São Paulo - SP' }, false],
+    ['Analista de Compliance Junior', 'Analista de Compliance Junior', { company: 'Outra Empresa' }, false],
+    ['Analista de Compliance Junior', 'Analista de Compliance Junior', { company: 'Comercial Modelo' }, true],
+    ['Analista de Compliance Junior', 'Analista de Compliance Junior', { company: 'Comercial Modelo', text: other2 }, false],
+  ], pair);
+  eq('two employers who do not give their name are one only when the ads say the same', [pair('Analista Fiscal', 'Analista Fiscal', { company: 'Confidencial' }, { company: 'Empresa Confidencial' }), pair('Analista Fiscal', 'Analista Fiscal', { company: 'Confidencial', text: other2 }, { company: 'Confidencial' })], [true, false]);
+
+  // reported: "and the other one is a senior job, even by its title"
+  const grades = await mod('radar/grades.js');
+  table('a leading role is known by its English name too', [
+    ['Technology Lead', 'lead'], ['Lead Compliance Analyst', 'lead'], ['Squad Leader', 'lead'], ['Superintendente de Riscos', 'lead'], ['Chief Risk Officer', 'lead'], ['Assistente do Lead de Riscos', 'entry'],
+    ['Analista de Lead Generation', ''], ['Analista de Leads', ''], ['Leadership Program', ''],
+  ], (t) => grades.gradesOf(t, 'br').join());
+  eq('whoever wants a first job does not get to see it', judge({ title: 'Technology Lead', text: 'Buscamos quem cuide de compliance e auditoria interna.' }).out, 'level');
+  const manager = (title, p) => says(judge({ title, text: 'Cuidar do programa de compliance em Excel.' }, p), 'warn');
+  eq('an English "Manager" can be anything: it stays, with a warning for a beginner who has not asked for it', [manager('Compliance Manager'), manager('Junior Compliance Manager'), manager('Compliance Manager', { titles: ['Compliance Manager'] }), manager('Compliance Manager', { levels: ['mid'] })], ['A senior role, going by the title', '', '', '']);
+
   // reported: "asks for a driving licence and has little to do with me"
   const mining = (p) => judge({ title: 'Analista de Processos Minerais', place: 'Nova Lima - MG', source: 'adzuna', detail: null, excerpt: true, text: 'Acompanhar a usina de beneficiamento e os ensaios de laboratório. Exige CNH B.' }, p);
   eq('a trade of its own and a missing licence are both named', [mining().band, says(mining(), 'warn'), says(mining(), 'bad')], ['weak', 'Close to “Analista de Processos”, but the title says “Minerais”', 'Asks for something you do not have: CNH']);
@@ -68,7 +126,7 @@ T.run('21-radar-value', async () => {
     ['Modelo de trabalho: híbrido, três dias no escritório', 'hybrid'], ['3 dias presenciais por semana', 'hybrid'], ['You come to the office twice a week', 'hybrid'], ['Wir arbeiten hybrid, zwei Tage im Büro', 'hybrid'], ['100% presencial em Contagem', 'onsite'], ['Modalidade: Presencial;', 'onsite'], ['Trabalho 100% remoto', 'remote'],
     ['Modelo híbrido ou remoto, você escolhe', ''], ['Experiência com nuvem híbrida (AWS e Azure)', ''], ['A entrevista é presencial, no escritório, 1 vez', ''], ['Vale-transporte para os dias presenciais', '']], (s) => (cond.modeInText(s) || { mode: '' }).mode);
   table('where it is done', [
-    ['Local de trabalho: Contagem - MG', 'Contagem'], ['Vaga para atuar em Betim', 'Betim'], ['Barra da Tijuca, Rio de Janeiro - RJ (100% presencial)', 'Rio de Janeiro'], ['Temos clientes em Recife e em Salvador.', '']], (s) => { const r = cond.townInText(s, 'br'); return r ? r.towns[0].name : ''; });
+    ['Local de trabalho: Contagem - MG', 'Contagem'], ['Vaga para atuar em Betim', 'Betim'], ['Escritório localizado em Recife', 'Recife'], ['Residir em Betim ou região', 'Betim'], ['Office located in Curitiba', 'Curitiba'], ['Barra da Tijuca, Rio de Janeiro - RJ (100% presencial)', 'Rio de Janeiro'], ['Temos clientes em Recife e em Salvador.', '']], (s) => { const r = cond.townInText(s, 'br'); return r ? r.towns[0].name : ''; });
   table('whether it is the work somebody wants to avoid', [
     ['Prospecção de novos clientes.\nMetas de vendas mensais.', 'vendas', true], ['Venda de consórcios por telefone.\nCaptação de clientes.', 'vendas', true], ['Apoiar o time de vendas com relatórios.\nConferir a comissão de vendedores.', 'vendas', false],
     ['Atuar em call center com atendimento receptivo.', 'telemarketing', true], ['Atendimento telefônico a fornecedores.', 'telemarketing', false], ['Horário: das 22h às 6h.', 'turno da noite', true], ['Horário: das 8h às 17h.', 'turno da noite', false], ['Aceitamos estudantes da faculdade do turno da noite.', 'turno da noite', false]], (s, w) => !!cond.workInText(s, w));
@@ -239,6 +297,28 @@ T.run('21-radar-value', async () => {
   await engine.search();
   eq('the full text is read anew and lifts the limit of the excerpt', [cut <= 69, reads().length, engine.getJob('az1').verdict.score > 69, !!engine.getJob('az1').excerpt], [true, 1, true, false]);
 
+  // ---- the same job with two titles
+  const [p1, p2] = [{ ...ad('js1', 'Analista de Compliance Junior - Conhecimento em Power BI', tasks), kinds: ['full'], source: 'companies', company: 'Comercial Modelo', url: 'https://example.org/js1' }, { ...ad('az2', 'Analista de Compliance Junior', degree), kinds: ['full'], company: 'Comercial Modelo', url: 'https://example.org/az2' }];
+  feed({ ...p1, excerpt: true });
+  await engine.search();
+  await engine.setStatus('js1', 'saved');
+  feed(p2);
+  await engine.search();
+  const both = engine.getJob('js1');
+  eq('a job that another board has under a shorter title joins the entry, which keeps its place among the saved ones and learns what the job asks for', [!!engine.getJob('az2'), both.status, both.ids, both.more.map((m) => m.source), both.verdict.reasons.some((r) => r.about === 'education' && r.kind === 'bad')], [false, 'saved', ['az2'], ['companies'], true]);
+  feed(p2, p1);
+  await engine.search();
+  eq('and neither copy comes back', radar.jobs.filter((j) => /Analista de Compliance Junior/.test(j.title)).length, 1);
+
+  const stored = await host.store.readJson('radar-jobs-br.json', null);
+  const old = (j, more) => ({ foundAt: now(), checkedAt: now(), closed: false, more: [], ids: [], appId: '', status: 'new', excerpt: false, ...j, verdict: { score: 91, band: 'strong', reasons: [], out: '', kinds: [] }, ...more });
+  await host.store.writeJson('radar-jobs-br.json', { ...stored, rules: 3, jobs: [old(p1, { id: 'js7', status: 'new', source: 'jsearch' }), old(p2, { id: 'az7', status: 'saved', source: 'adzuna', text: tasks, excerpt: true }), old(p1, { id: 'js8', title: 'Assistente de Compliance', status: 'hidden' }), old(p2, { id: 'az8', title: 'Assistente de Compliance (Híbrido)' })] });
+  await engine.load();
+  eq('a list from an older version is put in order once: what was saved or hidden stays so, and its copy goes', radar.jobs.map((j) => [j.id, j.status, j.ids, j.more.map((m) => m.source)]).sort((a, b) => (a[0] < b[0] ? -1 : 1)), [['az7', 'saved', ['js7'], ['jsearch']], ['js8', 'hidden', ['az8'], ['gupy']]]);
+  ok('and what was read as a whole ad without demands counts as an excerpt', engine.getJob('az7').excerpt && engine.getJob('az7').verdict.score <= 69, engine.getJob('az7').verdict);
+  await host.store.writeJson('radar-jobs-br.json', stored);
+  await engine.load();
+
   // ---- when the engine cannot be asked
   const more = (n, from) => Array.from({ length: n }, (_, i) => ad(`m${from + i}`, `Estágio em Auditoria ${'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh'[i]}${from}`, `Executar auditorias internas na unidade número ${from + i} e montar planilhas.\nCursando Administração.`));
   mock.answerWith.match = () => { throw new AiError('The key was refused.', { kind: 'auth' }); };
@@ -298,7 +378,8 @@ T.run('21-radar-value', async () => {
   $('#radar-reader .switch input').click();
   feed();
   byText('.actionbar .btn', 'Save and search').click();
-  await waitFor(() => !$('#radar-reader') && radar.profile.course === 'Ciências Contábeis' && !radar.running);
+  // The form is gone a moment before its search begins. Saving clears the time of the last search, so this waits for the end of the new one.
+  await waitFor(() => !$('#radar-reader') && radar.profile.course === 'Ciências Contábeis' && radar.profile.run.last && !radar.running);
   eq('everything is saved', [radar.profile.lacks, radar.profile.course, radar.profile.reader], [['CNH', 'SQL avançado', 'CRC'], 'Ciências Contábeis', false]);
   eq('a search in another country starts with what is about the person', [engine.starter('de').lacks, engine.starter('de').reader], [['CNH', 'SQL avançado', 'CRC'], false]);
 

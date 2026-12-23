@@ -9,7 +9,7 @@
 //   detail: how to fetch the advert by itself: for its full text, if the list had none, and to see whether it is still online
 import { http } from '../host.js';
 import { sleep } from '../util.js';
-import { fold, htmlToText, unglue } from './text.js';
+import { fold, htmlToText, unglue, namesDemands } from './text.js';
 import { boardPay } from './pay.js';
 import { readPlace, findTown, townsWithin, stateCode } from './places.js';
 import { countryOf } from './countries.js';
@@ -338,6 +338,13 @@ async function adzuna({ profile, days, signal, onProgress, spend }) {
   return { jobs: [...jobs.values()], note: allowed < calls.length ? tr('Today\'s requests are used up.') : '' };
 }
 
+// "... Ver mais", or a last sentence that breaks off: "Learn and", "conhecimento em"
+const CUT_OFF = /(?<!(?:etc|usw|mais|mehr|more)\s*)(?:…|(?<!\.)\.{3})\s*(?:\p{L}+(?: \p{L}+)?)?$|[^\n]{12}\p{L},? (?:e|ou|de|d[aeo]s?|em|n[ao]s?|com|para|por|que|um|uma|and|or|of|the|to|in|with|for|und|oder|mit|von|der|die|für)$/u;
+/** An advert as JSearch passes it on: some come with their lines run together, others are only the first lines of the page they were taken from. */
+const passedOn = (text, country) => { const t = country === 'br' ? unglue(text) : text; return { text: t, excerpt: CUT_OFF.test(t.trim()) || !namesDemands(t) }; };
+/** A stored advert as it would be read today. */
+export const mended = (j, country) => (j.source === 'jsearch' && j.text ? { ...j, ...passedOn(j.text, country) } : j);
+
 async function jsearch({ profile, days, signal, onProgress, spend, turn }) {
   const terms = phrases(profile);
   const land = countryOf(profile.country);
@@ -357,7 +364,7 @@ async function jsearch({ profile, days, signal, onProgress, spend, turn }) {
       jobs.set(id, {
         id, source: 'jsearch', title: x.job_title || '', company: x.employer_name || '', place: place(x.job_city, x.job_state) || land.name,
         points: Number.isFinite(x.job_latitude) && Number.isFinite(x.job_longitude) ? [{ lat: x.job_latitude, lon: x.job_longitude }] : [], remote: !!x.job_is_remote, kinds: [], jobs: [],
-        url: web((direct && direct.apply_link) || x.job_apply_link || x.job_google_link), posted: iso(x.job_posted_at_datetime_utc || x.job_posted_at_timestamp), text: htmlToText(x.job_description), excerpt: false,
+        url: web((direct && direct.apply_link) || x.job_apply_link || x.job_google_link), posted: iso(x.job_posted_at_datetime_utc || x.job_posted_at_timestamp), ...passedOn(htmlToText(x.job_description), land.code),
       });
     }
     onProgress(i + 1, allowed);
