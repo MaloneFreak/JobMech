@@ -10,6 +10,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -39,7 +40,7 @@ namespace JobMech
         /// <summary>A write that was cut off (power cut) leaves its temporary file behind.</summary>
         private static void RemoveLeftovers()
         {
-            foreach (string dir in new string[] { Program.DataDir, Path.Combine(Program.DataDir, "applications") })
+            foreach (string dir in new string[] { Program.DataDir, Path.Combine(Program.DataDir, "applications"), Path.Combine(Program.DataDir, "trash"), Path.Combine(Program.DataDir, "unfinished") })
             {
                 try
                 {
@@ -191,6 +192,62 @@ namespace JobMech
         }
 
         /// <summary>
+        /// Virus scanners, the search index and cloud folders open a file for a moment right after it was written. That is no
+        /// reason to fail, so the work is tried again for about half a second. Not longer: the window waits for it.
+        /// </summary>
+        internal static T Patiently<T>(Func<T> work)
+        {
+            for (int wait = 30; ; wait *= 2)
+            {
+                try { return work(); }
+                catch (IOException ex) { if (wait > 240 || !InUse(ex)) throw; }
+                catch (UnauthorizedAccessException) { if (wait > 240) throw; }
+                Thread.Sleep(wait);
+            }
+        }
+
+        /// <summary>Another program holds the file: sharing and lock violations, and File.Replace that could not get at one of the two.</summary>
+        private static bool InUse(Exception ex)
+        {
+            int code = Marshal.GetHRForException(ex) & 0xFFFF;
+            return ex is IOException && (code == 32 || code == 33 || code == 1175 || code == 1176 || code == 1177 || code == 1224);
+        }
+
+        /// <summary>Puts a finished temporary file in the place of `path`.</summary>
+        internal static void PutInPlace(string tmp, string path)
+        {
+            Patiently<bool>(delegate
+            {
+                if (File.Exists(path)) File.Replace(tmp, path, null);
+                else File.Move(tmp, path);
+                return true;
+            });
+        }
+
+        /// <summary>Why a document could not be saved, in words that help.</summary>
+        internal static UserException CannotSave(string path, Exception ex)
+        {
+            int code = Marshal.GetHRForException(ex) & 0xFFFF;
+            if (InUse(ex)) return new UserException("\"" + Path.GetFileName(path) + "\" is open in another program. Close it and save again.");
+            if (ex is DirectoryNotFoundException) return new UserException("That folder is no longer there. Choose another one.");
+            if (code == 39 || code == 112) return new UserException("The disk is full. Make room and try again.");
+            if (ex is UnauthorizedAccessException) return new UserException("Windows did not allow saving to that folder. Choose another one.");
+            return new UserException("The file could not be saved: " + ex.Message);
+        }
+
+        /// <summary>For the files of the data folder. What the page gets to see names the file, not the words of Windows.</summary>
+        private static T DataFile<T>(string path, Func<T> work)
+        {
+            try { return Patiently<T>(work); }
+            catch (IOException ex)
+            {
+                if (!InUse(ex)) throw;
+                Log.Write("WARN", "In use by another program: " + path);
+                throw new UserException("Another program is using the file \"" + Path.GetFileName(path) + "\" at the moment. Try again in a few seconds.");
+            }
+        }
+
+        /// <summary>
         /// The old file stays until the new one is completely on the disk (not just in a buffer of Windows), so a crash
         /// or a power cut leaves one of the two, never half a file.
         /// </summary>
@@ -205,8 +262,7 @@ namespace JobMech
                     fs.Write(bytes, 0, bytes.Length);
                     fs.Flush(true);
                 }
-                if (File.Exists(path)) File.Replace(tmp, path, null);
-                else File.Move(tmp, path);
+                PutInPlace(tmp, path);
             }
             catch
             {
@@ -219,12 +275,23 @@ namespace JobMech
         {
             string path = DataPath(S(p, "path"));
             if (!File.Exists(path)) return Obj("exists", false, "text", "");
-            return Obj("exists", true, "text", File.ReadAllText(path, Encoding.UTF8));
+            return Obj("exists", true, "text", DataFile<string>(path, delegate { return File.ReadAllText(path, Encoding.UTF8); }));
         }
 
         private object StoreWrite(Dictionary<string, object> p)
         {
-            AtomicWrite(DataPath(S(p, "path")), new UTF8Encoding(false).GetBytes(S(p, "text")));
+            return Store(DataPath(S(p, "path")), new UTF8Encoding(false).GetBytes(S(p, "text")));
+        }
+
+        private static bool Store(string path, byte[] bytes)
+        {
+            try { AtomicWrite(path, bytes); }
+            catch (IOException ex)
+            {
+                if (!InUse(ex)) throw CannotSave(path, ex);
+                Log.Write("WARN", "In use by another program: " + path);
+                throw new UserException("Another program is using the file \"" + Path.GetFileName(path) + "\" at the moment. Try again in a few seconds.");
+            }
             return true;
         }
 
@@ -232,20 +299,18 @@ namespace JobMech
         {
             string path = DataPath(S(p, "path"));
             if (!File.Exists(path)) return Obj("exists", false, "base64", "");
-            return Obj("exists", true, "base64", Convert.ToBase64String(File.ReadAllBytes(path)));
+            return Obj("exists", true, "base64", Convert.ToBase64String(DataFile<byte[]>(path, delegate { return File.ReadAllBytes(path); })));
         }
 
         private object StoreWriteBinary(Dictionary<string, object> p)
         {
-            AtomicWrite(DataPath(S(p, "path")), Convert.FromBase64String(S(p, "base64")));
-            return true;
+            return Store(DataPath(S(p, "path")), Convert.FromBase64String(S(p, "base64")));
         }
 
         private object StoreDelete(Dictionary<string, object> p)
         {
             string path = DataPath(S(p, "path"));
-            if (File.Exists(path)) File.Delete(path);
-            return true;
+            return DataFile<bool>(path, delegate { if (File.Exists(path)) File.Delete(path); return true; });
         }
 
         private object StoreList(Dictionary<string, object> p)
@@ -789,18 +854,10 @@ namespace JobMech
         {
             string path = RequireWritable(S(p, "path"));
             byte[] bytes = Convert.FromBase64String(S(p, "base64"));
-            try
-            {
-                AtomicWrite(path, bytes);
-            }
-            catch (IOException)
-            {
-                throw new UserException("\"" + Path.GetFileName(path) + "\" is open in another program. Close it and save again.");
-            }
-            catch (UnauthorizedAccessException)
-            {
-                throw new UserException("Windows did not allow saving to that folder. Choose another one.");
-            }
+            if (!Directory.Exists(Path.GetDirectoryName(path))) throw CannotSave(path, new DirectoryNotFoundException());
+            try { AtomicWrite(path, bytes); }
+            catch (IOException ex) { throw CannotSave(path, ex); }
+            catch (UnauthorizedAccessException ex) { throw CannotSave(path, ex); }
             return Obj("path", path, "size", bytes.Length);
         }
 

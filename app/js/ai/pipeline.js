@@ -526,6 +526,7 @@ export async function humanize(app, hooks = {}) {
     }
   }
 
+  if (hooks.beforeChange) hooks.beforeChange();
   let changed = 0;
   let refused = 0;
   const ctx = { country: app.country, lang: app.language };
@@ -598,6 +599,7 @@ export async function factCheck(app, hooks = {}) {
     });
   }, hooks);
 
+  if (hooks.beforeChange) hooks.beforeChange();
   const sources = sourcesOf(app);
   const material = flat(lines.join(' '));
   const ctx = { country: app.country, lang: app.language };
@@ -663,6 +665,7 @@ export async function refine(app, target, instruction, hooks = {}) {
       validate: (o) => (target === 'cv' ? Array.isArray(o.experience) || Array.isArray(o.education) : o.paragraphs != null),
     });
   }, hooks);
+  if (hooks.beforeChange) hooks.beforeChange();
   // A part the answer leaves out was not meant to be deleted.
   for (const k of Object.keys(doc)) if (res[k] === undefined) res[k] = doc[k];
   const sources = sourcesOf(app);

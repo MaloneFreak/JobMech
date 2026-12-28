@@ -33,6 +33,9 @@ export function debounce(fn, ms = 300) {
   return d;
 }
 
+/** Asks what to do with text that only a button saves. For the end of the program: a screen puts its question in here as long as it has such text. */
+export const unsaved = new Set();
+
 /** Saves everything that still waits for its moment. For the end of the program. */
 export const flushPending = () => Promise.allSettled([...waiting].map((d) => d.flush()));
 

@@ -57,6 +57,8 @@ export const inline = (name) => (current.id === 'pt' ? name.charAt(0).toLowerCas
 // The program reports problems in English. Those with a name inside are recognised by the text around it.
 const HOST_PATTERNS = [
   '"{0}" is open in another program. Close it and save again.',
+  'Another program is using the file "{0}" at the moment. Try again in a few seconds.',
+  'The file could not be saved: {0}',
   'The data could not be copied: {0}',
   'The daily backup could not be written: {0}',
   'The data could not be replaced, so everything is as it was before: {0}',

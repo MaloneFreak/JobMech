@@ -227,7 +227,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1
 ```
 
 The runner builds the program into a temporary folder, starts it on an empty throw-away data folder and
-drives the real window through the debugging port. More than 800 checks, most of them in twenty-one suites:
+drives the real window through the debugging port. More than 800 checks, most of them in twenty-two suites:
 
 | Suite | What it covers |
 | --- | --- |
@@ -252,9 +252,10 @@ drives the real window through the debugging port. More than 800 checks, most of
 | `19-radar-precision` | What the Radar must not show or say: other career levels, look-alike jobs, needless warnings |
 | `20-fact-check` | True documents in four languages pass, planted inventions are found, corrections and how to undo them |
 | `21-radar-value` | Whether the first ads are worth reading: place, course, pay and work as the text has them, what the AI may decide and what it may not |
+| `22-nothing-lost` | Text that was typed survives leaving, clicks land while the page is drawn again, odd attachments, ads that could not be read |
 
 At the end the runner causes trouble on purpose: it closes the window in the middle of typing, damages the key
-file, blocks a restore halfway and kills the browser process behind the window. It also closes the window while
+file, blocks a restore halfway, locks files the way virus scanners and cloud folders do, and kills the browser process behind the window. It also closes the window while
 JobMech is to keep running, and starts it without one.
 
 Nothing is sent to the internet and no account is needed: the AI is either the built-in offline test

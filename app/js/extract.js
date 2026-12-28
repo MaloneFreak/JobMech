@@ -10,7 +10,11 @@ async function pdfText(buf) {
   const pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
   pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
   const task = pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
-  const doc = await task.promise;
+  let doc;
+  try { doc = await task.promise; } catch (e) {
+    if (e && e.name === 'PasswordException') throw new Error(tr('This PDF is protected with a password. Save a copy without one, or paste the text instead.'));
+    throw new Error(tr('This PDF is damaged and could not be read. Paste the text instead.'));
+  }
   const pages = [];
   try {
     for (let n = 1; n <= doc.numPages; n++) {
@@ -52,7 +56,8 @@ function wordXmlText(xml) {
         if (ln === 't') s += c.textContent;
         else if (ln === 'tab') s += '\t';
         else if (ln === 'br' || ln === 'cr') s += '\n';
-        else if (ln !== 'pPr' && ln !== 'rPr') walk(c);
+        else if (ln === 'p') { if (s && !s.endsWith('\n')) s += '\n'; walk(c); s += '\n'; }          // the lines of a text box
+        else if (ln !== 'pPr' && ln !== 'rPr' && ln !== 'Fallback') walk(c);                         // Fallback: the same text box again, for older programs
       }
     };
     walk(p);
@@ -95,6 +100,14 @@ async function docxText(buf) {
   return parts.filter((p) => p.trim()).join('\n\n');
 }
 
+/** Plain text as it comes: older Windows programs do not write UTF-8. */
+function plainText(buf) {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); }
+}
+
 /** extractText(File) -> { name, text, note }. Throws an Error with a plain-language message on failure. */
 export async function extractText(file) {
   const name = file.name || 'file';
@@ -109,7 +122,7 @@ export async function extractText(file) {
   } else if (ext === '.docx') {
     text = await docxText(await file.arrayBuffer());
   } else if (ext === '.md' || ext === '.markdown' || ext === '.txt') {
-    text = await file.text();
+    text = plainText(await file.arrayBuffer());
   } else if (ext === '.doc') {
     throw new Error(tr`${name} is an old Word format. Save it as .docx or PDF and attach it again.`);
   } else {

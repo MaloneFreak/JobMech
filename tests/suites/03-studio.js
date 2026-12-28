@@ -38,6 +38,7 @@ T.run('03-studio', async () => {
   const edit = async (path, text, key) => {
     const el = $(`[data-edit="${path}"]`);
     el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     el.textContent = text;
     if (key) el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     else el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));

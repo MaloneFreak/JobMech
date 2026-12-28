@@ -219,6 +219,49 @@ try {
     Check 'a restore that is blocked halfway says that everything is as before' ($answer -match 'everything is as it was before') $answer
     Check 'and it is' ((Fingerprint) -eq $before) (Compare-Object ($before -split "`n") ((Fingerprint) -split "`n") | Out-String)
 
+    # another program looks into a file again and again, as virus scanners and cloud folders do
+    [IO.File]::WriteAllText("$data\busy.txt", 'start')
+    Add-Type -Namespace JobMechTest -Name Scanner -MemberDefinition '
+      private static volatile bool stop;
+      private static System.Threading.Thread thread;
+      public static int Held;
+      public static void Start(string path) {
+        stop = false; Held = 0;
+        thread = new System.Threading.Thread(delegate() {
+          while (!stop) {
+            try { using (new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None)) { Held++; System.Threading.Thread.Sleep(100); } } catch { }
+            System.Threading.Thread.Sleep(150);
+          }
+        });
+        thread.Start();
+      }
+      public static void Stop() { stop = true; thread.Join(); }'
+    [JobMechTest.Scanner]::Start("$data\busy.txt")
+    try { $answer = Cdp "(async()=>{const h=await import('/js/host.js');try{for(let i=1;i<=20;i++){await h.store.write('busy.txt','write '+i);if(await h.store.read('busy.txt')!=='write '+i)return 'wrong text';await new Promise(r=>setTimeout(r,70))}return 'written'}catch(e){return e.message}})()" } finally { [JobMechTest.Scanner]::Stop() }
+    Check 'a file that another program holds for a moment is written all the same' ($answer -eq 'written' -and [JobMechTest.Scanner]::Held -gt 3) "$answer, held $([JobMechTest.Scanner]::Held) times"
+    $held = [IO.File]::Open("$data\busy.txt", 'Open', 'Read', 'None')
+    try { $answer = Cdp "(async()=>{const h=await import('/js/host.js');const out=[];for(const f of [()=>h.store.write('busy.txt','x'),()=>h.store.read('busy.txt'),()=>h.store.remove('busy.txt')])try{await f();out.push('done')}catch(e){out.push(/^Another program is using the file .busy.txt./.test(e.message)?'said':e.message)}return out.join('|')})()" } finally { $held.Dispose() }
+    Check 'one that stays locked is named in plain words' ($answer -eq 'said|said|said') $answer
+    Check 'and keeps what it held' ([IO.File]::ReadAllText("$data\busy.txt") -eq 'write 20' -and @(Get-ChildItem $data -Filter 'busy.txt.tmp-*').Count -eq 0)
+    $answer = Cdp "(async()=>{const h=await import('/js/host.js'),s=await import('/js/store.js');const p=s.state.info.dataDir+'\\dev-out\\away\\cv.docx';await h.fs.write(p,'eA==');return String(await h.fs.exists(p))})()"
+    Check 'a document is written into a new folder' ($answer -eq 'true') $answer
+
+    # a locked application must not keep the others from opening
+    Check 'the window closes before the next start' (Stop-App $app)
+    New-Item -ItemType Directory -Force "$data\applications" | Out-Null
+    [IO.File]::WriteAllText("$data\applications\app_held.json", '{"id":"app_held","title":"Held"}')
+    [IO.File]::WriteAllText("$data\applications\app_free.json", '{"id":"app_free","title":"Free"}')
+    $held = [IO.File]::Open("$data\applications\app_held.json", 'Open', 'Read', 'None')
+    try {
+      $app = Start-App $data
+      $state = Cdp "import('/js/store.js').then(s=>s.state.apps.map(a=>a.id).join()+'|'+s.state.unreadable.join())"
+    } finally { $held.Dispose() }
+    Check 'JobMech starts although another program holds one application' ($state -eq 'app_free|app_held.json') $state
+    [void](Stop-App $app)
+    $app = Start-App $data
+    $state = Cdp "import('/js/store.js').then(s=>s.state.apps.map(a=>a.id).sort().join()+'|'+s.state.unreadable.length)"
+    Check 'and it is back once the file is free' ($state -eq 'app_free,app_held|0') $state
+
     # the browser behind the window dies
     $browser = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -match 'data-trouble' -and $_.CommandLine -notmatch '--type=' })
     Check 'the browser process was found' ($browser.Count -eq 1) $browser.Count

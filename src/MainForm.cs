@@ -578,24 +578,20 @@ namespace JobMech
                 ps.ShouldPrintSelectionOnly = false;
                 ps.Orientation = CoreWebView2PrintOrientation.Portrait;
 
+                if (!Directory.Exists(Path.GetDirectoryName(path))) throw Services.CannotSave(path, new DirectoryNotFoundException());
                 string tmp = path + ".part";
                 if (File.Exists(tmp)) File.Delete(tmp);
                 bool ok = await web.CoreWebView2.PrintToPdfAsync(tmp, ps);
                 if (!ok || !File.Exists(tmp)) throw new UserException("The PDF could not be created.");
                 try
                 {
-                    if (File.Exists(path)) File.Delete(path);
-                    File.Move(tmp, path);
+                    Services.PutInPlace(tmp, path);          // the PDF of before stays until the new one can take its place
                 }
-                catch (IOException)
+                catch (Exception ex)
                 {
                     try { File.Delete(tmp); } catch { }
-                    throw new UserException("\"" + Path.GetFileName(path) + "\" is open in another program. Close it and save again.");
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    try { File.Delete(tmp); } catch { }
-                    throw new UserException("Windows did not allow saving to that folder. Choose another one.");
+                    if (ex is IOException || ex is UnauthorizedAccessException) throw Services.CannotSave(path, ex);
+                    throw;
                 }
 
                 Dictionary<string, object> r = new Dictionary<string, object>();
