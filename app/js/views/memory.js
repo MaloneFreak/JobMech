@@ -208,7 +208,7 @@ export async function mount$(root, params) {
     // Unlike the other tabs, this one is only saved with its button.
     const ask = async () => {
       if (ta.value === was) return;
-      if (await confirmDialog(tr('Save your changes to memory.md?'), tr('You changed the text of the memory file and have not saved it.'), { ok: tr('Save'), cancel: tr('Discard') }) && !(await put())) {
+      if (await confirmDialog(tr('Save your changes to memory.md?'), tr('You changed the text of the memory file and have not saved it.'), { ok: tr('Save'), cancel: tr('Discard'), must: true }) && !(await put())) {
         await navigator.clipboard.writeText(ta.value).then(() => toast(tr('Your text is in the clipboard, so that you can paste it again.'), { type: 'info', ms: 12000 })).catch(() => {});
       }
       was = ta.value;

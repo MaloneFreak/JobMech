@@ -1,10 +1,46 @@
 // Building blocks shared by several screens: the career-story editor with attachments,
 // the personal details form and the portrait picker.
 import { h, ic, toast, clear, field } from '../ui.js';
-import { state, saveProfile, setPhoto } from '../store.js';
+import { state, saveProfile, setPhoto, loadStoryDraft, saveStoryDraft, clearStoryDraft } from '../store.js';
 import { extractText, normalizePhoto, ACCEPT } from '../extract.js';
 import { debounce } from '../util.js';
 import { tr } from '../i18n.js';
+
+/**
+ * The background as the user typed it last. What is not in memory yet is kept in a file of its own, so that leaving a
+ * screen or closing the window loses nothing. Memory may have changed since then: text that was only added is added to
+ * what it holds now, anything else waits for the user to decide, see offer().
+ */
+export async function typedStory() {
+  const own = { story: null, base: state.memory.story };
+  let other = '';
+  const d = await loadStoryDraft().catch(() => null);
+  if (d && d.story && d.story.trim() !== state.memory.story.trim()) {
+    const [typed, base, mem] = [d.story, d.base, state.memory.story].map((x) => String(x || '').trim());
+    const added = typed.startsWith(base) ? typed.slice(base.length).trim() : '';
+    if (mem === base) own.story = d.story;
+    else if (!added) other = d.story;
+    else if (!mem.includes(added)) own.story = mem ? mem + '\n\n' + added : added;
+  }
+  const persist = debounce(async () => {
+    const mine = own.story != null && own.story.trim() !== own.base.trim();
+    try { await (mine ? saveStoryDraft({ story: own.story, base: own.base }) : clearStoryDraft()); } catch (e) { toast(tr('The last change could not be saved: ') + e.message, { type: 'bad' }); }
+  }, 600);
+  return {
+    /** Asks once whether the text that does not go together with memory is wanted; `use` gets it. */
+    offer(use) {
+      if (other) toast(tr('Text you typed here earlier was never saved, and your memory has changed since.'), { type: 'info', ms: 15000, action: { label: tr('Use my text'), fn: use.bind(null, other) } });
+      other = '';
+    },
+    get text() { return own.story ?? state.memory.story; },
+    type(text) { own.story = text; persist(); },
+    /** Memory was changed by something else than this text. */
+    rebase() { own.base = state.memory.story; },
+    /** The text has reached memory. */
+    saved() { own.story = null; own.base = state.memory.story; persist(); return persist.flush(); },
+    flush: () => persist.flush(),
+  };
+}
 
 /** Textarea + "attach a file" zone. Attached files are read locally and appended as text. */
 export function storyEditor({ value = '', onInput = () => {}, placeholder, examples = tr('an old CV, a cover letter, notes') } = {}) {

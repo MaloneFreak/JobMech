@@ -91,6 +91,34 @@ T.run('22-nothing-lost', async () => {
   go.click(); go.click();
   ok('a double click makes one application', await waitFor(() => $('.tailor'), 15000) && (await sleep(500), state.apps.length === before + 1), state.apps.length - before);
 
+  // ---- back to step 1
+  const made = state.apps[0].id;
+  const again = () => ($('#compose-again') || {}).textContent || '';
+  button('Back').click();
+  ok('an analyzed posting can be looked at again without a new analysis', await waitFor(() => /already analyzed/.test(again()), 3000), again());
+  button('Continue without a new analysis').click();
+  ok('and step 2 is one click away', await waitFor(() => $('.tailor'), 3000));
+  button('Back').click();
+  await waitFor(() => /already analyzed/.test(again()), 3000);
+  const land = () => $$('.compose select')[0];
+  type(boxes()[1], FIX.job + '\nHours: 20 per week.');
+  land().value = 'AT';
+  land().dispatchEvent(new Event('change', { bubbles: true }));
+  ok('a changed posting says that it needs a new analysis', /counts once you analyze the job again/.test(again()), again());
+  await main.navigate('settings');
+  await main.navigate('compose', { id: made });
+  eq('leaving keeps the change, and the application as it was', [boxes()[1].value.endsWith('Hours: 20 per week.'), land().value, (await store.getApp(made)).job.text === FIX.job.trim()], [true, 'AT', true]);
+  button('Undo the change').click();
+  eq('it can be undone', [boxes()[1].value === FIX.job.trim(), land().value, /already analyzed/.test(again())], [true, 'auto', true]);
+  await main.navigate('settings');
+  await main.navigate('compose', { id: made });
+  ok('then the application opens in step 2 as before', !!$('.tailor') && !(await store.getApp(made)).job.edited);
+  button('Back').click();
+  await waitFor(() => /already analyzed/.test(again()), 3000);
+  type(boxes()[1], FIX.job + '\nHours: 30 per week.');
+  button('Analyze the job').click();
+  ok('with the new analysis the change belongs to the application', await waitFor(() => $('.tailor'), 15000) && /30 per week/.test((await store.getApp(made)).job.text) && !(await store.getApp(made)).job.edited);
+
   // ---- the studio
   const app = store.newApp();
   Object.assign(app, {
@@ -207,8 +235,73 @@ T.run('22-nothing-lost', async () => {
   await engine.switchCountry('de');
   await engine.remove('de');
   await engine.switchCountry('de');
+
+  // setting it up for the first time
+  const crumbs = () => ($('.steps .step.on') || {}).textContent || '';
+  const chips = () => $$('.gapchip').map((c) => c.textContent);
+  await main.navigate('radar', { country: 'de' });
+  type($('#view textarea'), state.memory.story + ' Typed in the Radar.');
+  await main.navigate('settings');
+  await main.navigate('radar');
+  ok('a background typed while the Radar is set up survives leaving', $('#view textarea').value.endsWith('Typed in the Radar.') && !/Typed in the Radar/.test(state.memory.story));
+  type($('#view textarea'), state.memory.story);
+  button('Continue').click();
+  await waitFor(() => /What you want/.test(crumbs()));
+  type($('#view input[aria-label="Jobs you want"]'), 'Controlling, Buchhal');
+  type($('#view textarea'), 'No night shifts.');
+  await main.navigate('settings');
+  await main.navigate('radar');
+  eq('so do the wishes, with the word that was still being typed', [/What you want/.test(crumbs()), chips(), $('#view textarea').value], [true, ['Controlling', 'Buchhal'], 'No night shifts.']);
+  button('Continue').click();
+  await waitFor(() => /Check/.test(crumbs()), 15000);
+  type($('#view input[aria-label="Employers to avoid"]'), 'Hansa Kontor');
+  await sleep(700);
+  ok('it is kept while the window is open too', JSON.stringify(await host.store.readJson('radar-draft-de.json')).includes('Hansa Kontor'));
+  await main.navigate('applications');
+  await main.navigate('radar');
+  ok('and so is the last step, with what the AI filled in', /Check/.test(crumbs()) && chips().includes('Hansa Kontor') && !!$('#radar-filled') && !radar.profile.on, [crumbs(), chips()]);
+  button('Back').click();
+  button('Back').click();
+  ok('all three steps can be walked back', await waitFor(() => /Your CV/.test(crumbs())));
+  await main.navigate('settings');
+  await engine.remove('de');
+  await engine.switchCountry('de');
+  eq('deleting the Radar deletes that too', await host.store.exists('radar-draft-de.json'), false);
+
   const sources = Object.fromEntries(Object.keys(src.SOURCES).map((id) => [id, id === 'ba']));
   const p = prof.normalizeProfile({ ...prof.defaultProfile('de'), titles: ['Controlling', 'Buchhaltung'], types: ['student'], places: [{ name: 'Hamburg', km: 30 }], on: true, auto: false, reader: false, sources });
+  await engine.updateProfile(p);
+
+  // changing it later
+  const overlay = () => $('.overlay');
+  const edit = async () => { await main.navigate('radar', { edit: true }); return $('#view input[aria-label="Skills"]'); };
+  const answer = async (label) => { const gone = main.navigate('settings'); const asked = !!(await waitFor(overlay, 1500)); if (asked) await dialogClick(label); await gone; return asked; };
+  await edit();
+  eq('an edit without a change is left without a question', await answer('Save'), false);
+  type(await edit(), 'Excel');
+  const gone = main.navigate('settings');
+  await waitFor(overlay);
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await sleep(60);
+  ok('one with a change asks, and Escape is no answer', !!overlay() && /Save your changes to the search in Germany/.test(overlay().textContent));
+  await dialogClick('Save');
+  await gone;
+  eq('Save saves', radar.profile.skills, ['Excel']);
+  type(await edit(), 'SAP');
+  eq('Discard discards', [await answer('Discard'), radar.profile.skills], [true, ['Excel']]);
+  type(await edit(), 'DATEV');
+  for (let i = 0; i < 2; i++) $('#radar-job .gapchip button').click();
+  clearToasts();
+  await answer('Save');
+  ok('changes that cannot be saved yet are kept', /Add at least one job you want/.test(toastText()) && /kept under Edit search/.test(toastText()) && radar.profile.titles.length === 2, toastText());
+  clearToasts();
+  await edit();
+  ok('and are there again', /not saved yet/.test($('#view').textContent) && $$('.gapchip', $('#radar-you')).map((c) => c.textContent).join() === 'Excel,DATEV', $$('.gapchip').map((c) => c.textContent));
+  button('Cancel').click();
+  await waitFor(() => button('Search now'));
+  eq('Cancel means it: no question, and nothing is kept', [!!overlay(), radar.profile.skills, await host.store.exists('radar-draft-de.json')], [false, ['Excel'], false]);
+  await main.navigate('settings');
+  eq('nothing is left to ask about', util.unsaved.size, 0);
   await engine.updateProfile(p);
   let n = 0;
   baBase = () => base + (n++ === 0 ? 'day1/down/ba' : 'day1/ba');

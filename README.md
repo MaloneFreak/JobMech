@@ -120,7 +120,7 @@ instance the town, stands in grey. It only misses the points that a town near yo
 | [Gupy](https://candidatos.gupy.io/ia-para-pessoas-candidatas) | Brazil | none | The recruiting platform of thousands of employers, through the free server Gupy offers to candidates and their AI programs |
 | Company sites | both | none | Career pages of 66 employers in Germany and 45 in Brazil, mostly tech, plus those you follow (Greenhouse, Lever, Ashby, SmartRecruiters, Personio, Recruitee) |
 | Adzuna | both | free key | Ads collected from many other job boards. Recommended. Its ads come as excerpts, so open them to read the rest |
-| JSearch | both | free RapidAPI key | Google for Jobs; the free plan covers about six searches a day. Some of its ads are cut short |
+| JSearch | both | free RapidAPI key | Google for Jobs; the free plan covers about six questions a day, so your job names take turns, the ones you want first. *Details* in the Radar shows whose turn it was. Some of its ads are cut short |
 
 While JobMech is open the Radar searches every three hours (you can switch this off). Under *Settings,
 Background and reminders* you can let JobMech keep running next to the clock when its window is closed, and
@@ -188,7 +188,8 @@ its daily limit is used up, and the *Review* tab shows which model wrote what.
   Brazil, your course. Your name, your CV and your skills are never sent to them. The AI engine gets the best ads
   together with your wishes and your background, just as it does when it writes an application.
 - The Radar keeps your searches in `radar.json` and the ads it found in `radar-jobs.json` (Germany) and
-  `radar-jobs-br.json` (Brazil). *Radar, More, Delete* removes them, and with the last search also the
+  `radar-jobs-br.json` (Brazil). What you have filled in and not saved yet waits in `radar-draft-de.json` or
+  `radar-draft-br.json`. *Radar, More, Delete* removes them, and with the last search also the
   keys of the job sources.
 - The page can read and write inside the data folder only. Saving a document anywhere else, or reading
   a backup, requires a folder or file you picked in a Windows dialog.
@@ -227,7 +228,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1
 ```
 
 The runner builds the program into a temporary folder, starts it on an empty throw-away data folder and
-drives the real window through the debugging port. More than 800 checks, most of them in twenty-two suites:
+drives the real window through the debugging port. More than 800 checks, most of them in twenty-three suites:
 
 | Suite | What it covers |
 | --- | --- |
@@ -252,7 +253,8 @@ drives the real window through the debugging port. More than 800 checks, most of
 | `19-radar-precision` | What the Radar must not show or say: other career levels, look-alike jobs, needless warnings |
 | `20-fact-check` | True documents in four languages pass, planted inventions are found, corrections and how to undo them |
 | `21-radar-value` | Whether the first ads are worth reading: place, course, pay and work as the text has them, what the AI may decide and what it may not |
-| `22-nothing-lost` | Text that was typed survives leaving, clicks land while the page is drawn again, odd attachments, ads that could not be read |
+| `22-nothing-lost` | Text that was typed survives leaving, also in the Radar's set-up and in a posting that was analyzed before, clicks land while the page is drawn again, odd attachments, ads that could not be read |
+| `23-radar-turns` | Which questions JSearch gets on a day, in which order and for which days, and that no board leaves out a name or a place without a word |
 
 At the end the runner causes trouble on purpose: it closes the window in the middle of typing, damages the key
 file, blocks a restore halfway, locks files the way virus scanners and cloud folders do, and kills the browser process behind the window. It also closes the window while

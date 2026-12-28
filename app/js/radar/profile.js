@@ -35,7 +35,7 @@ export function defaultProfile(country = 'de') {
     wishes: '',
     sources: { ...Object.fromEntries(c.sources.map((id) => [id, true])), adzunaId: '' },
     follow: [],
-    run: { last: '', ok: {}, visited: '', report: null },
+    run: { last: '', ok: {}, asked: {}, since: '', visited: '', report: null },
   };
 }
 
@@ -76,6 +76,7 @@ export function normalizeProfile(raw) {
   const never = p.never && typeof p.never === 'object' ? p.never : {};
   const src = p.sources && typeof p.sources === 'object' ? p.sources : {};
   const run = p.run && typeof p.run === 'object' ? p.run : {};
+  const asked = run.asked && typeof run.asked === 'object' ? run.asked : {};
   const types = c.types.map((t) => t.id).filter((id) => Array.isArray(p.types) && p.types.includes(id));
   // A search of an older JobMech names no levels: they follow from the rest until the user chooses.
   const levels = Array.isArray(p.levels) ? GRADES.map((g) => g.id).filter((id) => p.levels.includes(id))
@@ -116,6 +117,8 @@ export function normalizeProfile(raw) {
     run: {
       last: text(run.last, 30), visited: text(run.visited, 30),
       ok: run.ok && typeof run.ok === 'object' ? run.ok : {},          // when each source last answered
+      asked: Object.fromEntries(Object.entries(asked).filter(([, at]) => Date.parse(at) > 0)),        // JSearch: when each question was last asked
+      since: text(run.since, 30),                                      // what was asked before this has to be asked for older ads too
       report: run.report && typeof run.report === 'object' ? run.report : null,
     },
   };
@@ -238,6 +241,16 @@ export async function loadSearches() {
   };
 }
 export const saveSearches = ({ country, usage, searches }) => disk.writeJson(FILE, { v: 2, country, usage, searches });
+
+// What was filled in on the set-up screens and is not part of a search yet: { step, p, filled, asked } while the Radar is
+// set up for the first time, { edit: true, p } for changes to a search that could not be saved.
+const draftFile = (country) => `radar-draft-${country}.json`;
+export async function loadSetup(country) {
+  const d = await disk.readJson(draftFile(country), null).catch(() => null);
+  return d && d.p && typeof d.p === 'object' ? { ...d, p: normalizeProfile({ ...d.p, country }) } : null;
+}
+export const saveSetup = (country, d) => disk.writeJson(draftFile(country), d);
+export const clearSetup = (country) => disk.remove(draftFile(country));
 
 /** Every name to look for, the user's own words first. */
 export const searchTerms = (p) => list([...p.titles, ...p.also], 18);

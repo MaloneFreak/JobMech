@@ -172,8 +172,9 @@ export function modal({ title, body, actions = [{ label: tr('Close'), value: nul
   });
 }
 
-export function confirmDialog(title, text, { ok = tr('Confirm'), cancel = tr('Cancel'), danger = false } = {}) {
-  return modal({ title, body: text, actions: [{ label: cancel, value: false }, { label: ok, value: true, primary: true, danger }] }).then((v) => v === true);
+/** `must`: one of the two buttons has to be chosen, for a question whose second answer throws something away. */
+export function confirmDialog(title, text, { ok = tr('Confirm'), cancel = tr('Cancel'), danger = false, must = false } = {}) {
+  return modal({ title, body: text, dismissable: !must, actions: [{ label: cancel, value: false }, { label: ok, value: true, primary: true, danger }] }).then((v) => v === true);
 }
 
 export async function promptDialog(title, { label = '', value = '', placeholder = '', ok = tr('Save'), multiline = false, hint = '' } = {}) {

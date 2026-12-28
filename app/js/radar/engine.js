@@ -3,15 +3,15 @@
 // folder, Brazil's in radar-jobs-br.json. A search runs when the user asks for one, and by itself every few hours while
 // JobMech is open.
 import { store as disk } from '../host.js';
-import { isoDate, sleep } from '../util.js';
-import { FILE, loadSearches, saveSearches, defaultProfile, normalizeProfile, missing, keyInfo, removeKey } from './profile.js';
+import { isoDate, addDays, sleep } from '../util.js';
+import { FILE, loadSearches, saveSearches, defaultProfile, normalizeProfile, missing, keyInfo, removeKey, clearSetup } from './profile.js';
 import { CODES, countryOf } from './countries.js';
 import { judge, OUT_TEXT, RULES, ageDays } from './match.js';
 import { verdictOf, readKey, secondLook } from './reader.js';
 import { fold, cleanTitle, htmlToText, namesDemands } from './text.js';
 import { sameJob } from './twins.js';
 import { findTown, townLabel } from './places.js';
-import { READ, SOURCES, details, geocode, pool, mended } from './sources.js';
+import { READ, SOURCES, details, geocode, pool, mended, jsearchQuestions } from './sources.js';
 import { tr, uiLang } from '../i18n.js';
 
 const jobsFile = (country) => (country === 'de' ? 'radar-jobs.json' : `radar-jobs-${country}.json`);
@@ -69,7 +69,7 @@ export async function load() {
 }
 
 /** What was left out gets another chance: the next search asks for everything again. */
-function forget(R) { R.profile.run.last = ''; R.profile.run.ok = {}; R.seen = {}; R.queue = []; }
+function forget(R) { R.profile.run.last = ''; R.profile.run.ok = {}; R.profile.run.since = now(); R.seen = {}; R.queue = []; }
 
 const saveJobs = (R = here()) => disk.writeJson(jobsFile(R.country), { v: 1, lang: uiLang(), rules: RULES, jobs: R.jobs, seen: R.seen, queue: R.queue });
 export async function saveRun() { await saveSearches({ country: radar.country, usage: radar.usage, searches: Object.fromEntries(CODES.map((c) => [c, all[c].profile])) }); }
@@ -119,6 +119,7 @@ export async function updateProfile(next) {
   if (changed || reread) rejudge(R);
   await saveRun();
   await saveJobs(R);
+  await clearSetup(R.country).catch(() => {});                     // what was kept of it on the set-up screens is in it now
   emit('jobs');
   return changed;
 }
@@ -213,6 +214,9 @@ export const postingText = (j) => `${[cleanTitle(j.title), j.company, j.place].f
 
 // ---------------------------------------------------------------------------------- searching
 
+/** How many countries ask a source: they share the requests of one plan. */
+export const sharing = (id) => Math.max(1, active().filter((c) => all[c].profile.sources[id]).length);
+
 /** Which sources a search will use: { id, on, reason }. */
 export async function activeSources(p = radar.profile) {
   const out = [];
@@ -228,14 +232,16 @@ function meter() {
   const today = isoDate();
   const { usage } = radar;
   for (const id of ['adzuna', 'jsearch', 'reader']) {
-    usage[id] = Object.fromEntries(Object.entries(usage[id] || {}).filter(([d]) => d.slice(0, 7) === today.slice(0, 7)));
+    usage[id] = Object.fromEntries(Object.entries(usage[id] || {}).filter(([d]) => d <= today && d > addDays(today, -31)));      // nobody knows on which day the month of a plan begins
   }
+  const month = (id) => Object.values(usage[id]).reduce((a, b) => a + b, 0);
   return {
+    /** The requests of the last month, without those of today. */
+    before: (id) => month(id) - (usage[id][today] || 0),
     /** Books up to `want` requests against a daily and a monthly limit, such as that of a free plan, and returns how many are left to use. */
     spend(id, want, perDay, perMonth = Infinity) {
       const used = usage[id][today] || 0;
-      const month = Object.values(usage[id]).reduce((a, b) => a + b, 0);
-      const n = Math.max(0, Math.min(want, perDay - used, perMonth - month));
+      const n = Math.max(0, Math.min(want, perDay - used, perMonth - month(id)));
       usage[id][today] = used + n;
       return n;
     },
@@ -307,7 +313,7 @@ async function run(signal, R, { boards } = {}) {
   const started = now();
   // Each source is asked for everything since it last answered, so a day without internet leaves no gap.
   const daysFor = (id) => { const most = OPEN_DAYS[id] || FIRST_DAYS; return p.run.ok[id] ? Math.min(most, Math.ceil(daysSince(p.run.ok[id])) + 1) : most; };
-  const { spend, turn } = meter();
+  const { spend, turn, before } = meter();
   const report = { at: started, added: 0, sources: [], left: {}, unread: 0, closed: 0 };
   const step = (text) => { radar.progress = text; emit('progress'); };
   const sources = (await activeSources(p)).filter((s) => s.on);
@@ -318,13 +324,14 @@ async function run(signal, R, { boards } = {}) {
   const paint = () => step(tr`Searching: ${sources.map((s) => `${SOURCES[s.id].name}${parts[s.id] ? ' ' + parts[s.id] : ''}`).join(', ')}`);
   paint();
   const known = new Set(R.jobs.flatMap((j) => [j.id, ...(j.ids || [])]));
+  const turns = [];                   // the questions that JSearch has answered
   const raw = [...R.queue];           // what the last search had no time to read
   const present = [];
   await Promise.all(sources.map(async ({ id }) => {
     const line = { id, found: 0, kept: 0, error: '', note: '' };
     report.sources.push(line);
     try {
-      const r = await READ[id]({ profile: p, days: daysFor(id), signal, spend, turn, boards, onProgress: (a, b) => { parts[id] = `${a}/${b}`; paint(); } });
+      const r = await READ[id]({ profile: p, days: daysFor(id), signal, spend, turn, before, share: sharing(id), answered: (q) => turns.push(q), boards, onProgress: (a, b) => { parts[id] = `${a}/${b}`; paint(); } });
       line.found = r.jobs.length;
       line.note = r.note || '';
       line.ok = !r.partial;
@@ -412,6 +419,10 @@ async function run(signal, R, { boards } = {}) {
   const over = tidy(R);
   if (over) report.left.full = over;
   for (const s of report.sources) if (s.ok) p.run.ok[s.id] = started;
+  if (turns.length) {                 // not before: the ads of a search that is stopped are asked for again
+    const asked = { ...p.run.asked, ...Object.fromEntries(turns.map((q) => [q, started])) };
+    p.run.asked = Object.fromEntries(jsearchQuestions(p).filter((q) => asked[q.text]).map((q) => [q.text, asked[q.text]]));
+  }
   p.run.last = started;
   p.run.report = report;
   const show = async () => {
@@ -454,9 +465,10 @@ function tidy(R) {
 export async function remove(country = radar.country) {
   await halt(country);
   await disk.remove(jobsFile(country)).catch(() => {});
+  await clearSetup(country).catch(() => {});
   Object.assign(all[country], { profile: defaultProfile(country), jobs: [], seen: {}, queue: [] });
   if (active().length) { radar.country = active()[0]; await saveRun(); }
-  else await Promise.all([disk.remove(FILE), removeKey('adzuna'), removeKey('jsearch')].map((x) => x.catch(() => {})));
+  else await Promise.all([...CODES.map(clearSetup), disk.remove(FILE), removeKey('adzuna'), removeKey('jsearch')].map((x) => x.catch(() => {})));
   await load();
 }
 

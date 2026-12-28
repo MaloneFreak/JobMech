@@ -258,9 +258,10 @@ T.run('14-radar', async () => {
   eq('both sources deliver, without the job in Vienna', r3.sources.filter((s) => /adzuna|jsearch/.test(s.id)).map((s) => [s.id, s.found, s.error]).sort(), [['adzuna', 1, ''], ['jsearch', 1, '']]);
   await host.http({ url: base + 'day1/{{secret}}/x?k={{secret}}', secret: 'radar-jsearch' }).catch(() => {});
   ok('a key can only fill in the query, never the path or the host', (await asked()).every((x) => !/rapid-key\/x/.test(x)));
-  eq('requests are counted against the free plans', [radar.usage.jsearch[u.isoDate()], radar.usage.adzuna[u.isoDate()] >= 6], [2, true]);
+  eq('requests are counted against the free plans', [radar.usage.jsearch[u.isoDate()], radar.usage.adzuna[u.isoDate()] >= 6], [log3.filter((x) => /\/jsearch\?/.test(x)).length, true]);
   radar.usage.adzuna[u.isoDate()] = 120;
-  radar.usage.jsearch[u.isoDate()] = 6;
+  radar.usage.jsearch[u.isoDate()] = 12;
+  radar.profile.run.asked = {};
   const r4 = await engine.search();
   ok('and stop at the limit', r4.sources.filter((s) => /used up/.test(s.note)).length === 2 && !(await asked()).some((x) => /adzuna|jsearch/.test(x)), r4.sources);
   await main.navigate('radar');
