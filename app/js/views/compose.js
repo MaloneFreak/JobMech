@@ -1,9 +1,9 @@
 // New application: (1) your background + the job posting, (2) fit, questions and design, then the documents.
 import { linkApp, getJob } from '../radar/engine.js';
 import { app as hostApp } from '../host.js';
-import { state, subscribe, newApp, getApp, saveApp, saveMemory, loadDraft, saveDraft, clearDraft, loadStoryDraft, saveStoryDraft, clearStoryDraft } from '../store.js';
+import { state, subscribe, newApp, getApp, saveApp, saveMemory, loadDraft, saveDraft, clearDraft } from '../store.js';
 import { h, ic, mount, clear, toast, field, switchEl, busy } from '../ui.js';
-import { storyEditor } from './parts.js';
+import { storyEditor, typedStory } from './parts.js';
 import { analyzeJob, finishedParts } from '../ai/pipeline.js';
 import { readiness } from '../ai/client.js';
 import { COUNTRIES, country, family, paper, PHOTO_TEXT } from '../countries.js';
@@ -32,10 +32,17 @@ export async function mount$(root, params, shell) {
   let leave = null;             // saves what the open step has not saved yet
   let reread = null;            // memory.md was changed in another program
 
+  // What the analysis of an application rests on. A posting that was changed since then is kept with the application,
+  // as job.edited, until it is analyzed or the change is undone.
+  const rests = () => { ctx.jobText = ctx.app.job.text || ''; ctx.base = { jobText: ctx.jobText, country: ctx.country, language: ctx.language }; };
+  const edited = () => !!ctx.app && (ctx.jobText.trim() !== ctx.base.jobText.trim() || ctx.country !== ctx.base.country || ctx.language !== ctx.base.language);
+
   if (params.id) {
     ctx.app = await getApp(params.id);
     if (!ctx.app) { toast(tr('This application could not be opened: its file is missing or damaged.'), { type: 'bad' }); shell.navigate('applications'); return null; }
-    ctx.jobText = (ctx.app.job && ctx.app.job.text) || '';
+    ctx.app.job = ctx.app.job || { text: '', analysis: null };
+    rests();
+    if (ctx.app.job.edited) Object.assign(ctx, ctx.app.job.edited);
   } else if (params.fresh) {
     const old = await loadDraft().catch(() => null);
     await clearDraft().catch(() => {});
@@ -47,35 +54,28 @@ export async function mount$(root, params, shell) {
     if (d) { ctx.jobText = d.jobText || ''; ctx.country = d.country || 'auto'; ctx.language = d.language || 'auto'; ctx.url = d.url || ''; ctx.radarId = d.radarId || ''; ctx.excerpt = !!d.excerpt; }
   }
 
-  // What was typed as background and is not in memory yet. Memory may have changed since: text that was only added is
-  // added to what it holds now, anything else waits for the user to decide.
-  const unsaved = await loadStoryDraft().catch(() => null);
-  const own = { story: null, base: state.memory.story };
-  if (unsaved && unsaved.story && unsaved.story.trim() !== state.memory.story.trim()) {
-    const base = String(unsaved.base || '').trim();
-    const mem = state.memory.story.trim();
-    const added = unsaved.story.trim().startsWith(base) ? unsaved.story.trim().slice(base.length).trim() : '';
-    if (mem === base) own.story = unsaved.story;
-    else if (added) { if (!mem.includes(added)) own.story = mem ? mem + '\n\n' + added : added; } else {
-      toast(tr('Text you typed here earlier was never saved, and your memory has changed since.'), { type: 'info', ms: 15000, action: { label: tr('Use my text'), fn: () => { if (ctx.useStory) ctx.useStory(unsaved.story); } } });
-    }
-  }
-  const persistStory = debounce(async () => {
-    const mine = own.story != null && own.story.trim() !== own.base.trim();
-    try { await (mine ? saveStoryDraft({ story: own.story, base: own.base }) : clearStoryDraft()); } catch (e) { toast(tr('The last change could not be saved: ') + e.message, { type: 'bad' }); }
-  }, 600);
+  const own = await typedStory();
+  own.offer((text) => { if (ctx.useStory) ctx.useStory(text); });
 
-  const persistDraft = debounce(() => (ctx.app ? null : saveDraft({ jobText: ctx.jobText, country: ctx.country, language: ctx.language, url: ctx.url, radarId: ctx.radarId, excerpt: ctx.excerpt }).catch(() => {})), 600);
+  const persistDraft = debounce(async () => {
+    const { app, jobText } = ctx;
+    if (!app) { await saveDraft({ jobText, country: ctx.country, language: ctx.language, url: ctx.url, radarId: ctx.radarId, excerpt: ctx.excerpt }).catch(() => {}); return; }
+    if (edited()) app.job.edited = { jobText, country: ctx.country, language: ctx.language };
+    else if (app.job.edited) delete app.job.edited;
+    else return;
+    await saveApp(app, { touch: false }).catch((e) => { toast(tr('The last change could not be saved: ') + e.message, { type: 'bad' }); });
+  }, 600);
 
   // ================================================================== step 1
   function stepOne() {
     const mem = state.memory;
-    const story = storyEditor({ value: own.story ?? mem.story, onInput: () => markDirty() });
+    const story = storyEditor({ value: own.text, onInput: () => markDirty() });
     ctx.useStory = (text) => { story.value = text; markDirty(); };
     let known = mem.story;
     reread = () => {
       if (story.value.trim() === known.trim()) story.value = state.memory.story;      // nothing of the user's own in there
-      known = own.base = state.memory.story;
+      known = state.memory.story;
+      own.rebase();
       paint();
     };
     const saved = h('span.tiny.muted');
@@ -90,8 +90,8 @@ export async function mount$(root, params, shell) {
       saveBtn.disabled = !dirty || n < 1;
       saved.textContent = n ? tr`${n.toLocaleString(locale())} characters` + (facts ? ' · ' + (facts === 1 ? tr`${facts} saved fact` : tr`${facts} saved facts`) : '') : '';
     };
-    const markDirty = () => { own.story = story.value; persistStory(); paint(); };
-    const inMemory = () => { own.story = null; own.base = known = state.memory.story; persistStory(); return persistStory.flush(); };
+    const markDirty = () => { own.type(story.value); paint(); };
+    const inMemory = () => { known = state.memory.story; return own.saved(); };
     saveBtn.addEventListener('click', async () => {
       state.memory.story = story.value.trim();
       try { await saveMemory(); } catch (e) { toast(tr('Could not save to memory: ') + e.message, { type: 'bad' }); return; }
@@ -113,13 +113,32 @@ export async function mount$(root, params, shell) {
       ctx.jobText = job.value;
       // an emptied field is a different posting from here on
       if (!job.value.trim() && !ctx.excerpt) { ctx.url = ''; ctx.radarId = ''; paintOrigin(); }
-      persistDraft();
+      changed();
     });
     paintOrigin();
     const countrySel = h('select.select.select-sm', h('option', { value: 'auto' }, tr('Detect from the posting')), COUNTRIES.map((c) => h('option', { value: c.code, selected: c.code === ctx.country }, tr(c.name))));
-    countrySel.addEventListener('change', () => { ctx.country = countrySel.value; persistDraft(); });
+    countrySel.addEventListener('change', () => { ctx.country = countrySel.value; changed(); });
     const langSel = h('select.select.select-sm', h('option', { value: 'auto' }, tr('Same as the posting')), LANGS.map((l) => h('option', { value: l.code, selected: l.code === ctx.language }, tr(l.name))));
-    langSel.addEventListener('change', () => { ctx.language = langSel.value; persistDraft(); });
+    langSel.addEventListener('change', () => { ctx.language = langSel.value; changed(); });
+
+    // an application that was analyzed before: the way back to step 2, and what became of a changed posting
+    const again = h('div');
+    const paintAgain = () => {
+      if (!ctx.app || !ctx.app.job.analysis) { clear(again); return; }
+      const other = edited();
+      mount(again, h('div.notice' + (other ? '.warn' : ''), { id: 'compose-again' }, ic(other ? 'alert' : 'check', 16),
+        h('div.grow', other ? tr('You changed this posting. The change is kept, and counts once you analyze the job again.') : tr('This posting is already analyzed.')),
+        h('button.linklike.nowrap', { onclick: async () => { if (ctx.busy) return; if (other) { undo(); return; } await persistDraft.flush(); if (!left) stepTwo(); } }, other ? tr('Undo the change') : tr('Continue without a new analysis'))));
+    };
+    const undo = () => {
+      Object.assign(ctx, ctx.base);
+      job.value = ctx.jobText;
+      countrySel.value = ctx.country;
+      langSel.value = ctx.language;
+      changed();
+    };
+    const changed = () => { persistDraft(); paintAgain(); };
+    paintAgain();
 
     const status = h('div.small.muted.grow.ellipsis');
     const go = h('button.btn.btn-accent', tr('Analyze the job'), ic('arrowRight', 16));
@@ -141,7 +160,7 @@ export async function mount$(root, params, shell) {
         try { await saveMemory(); } catch (e) { go.disabled = false; toast(tr('Could not save to memory: ') + e.message, { type: 'bad' }); return; }
         await inMemory();
       } else {
-        await persistStory.flush();              // the text stays out of the file until the user saves it
+        await own.flush();                       // the text stays out of the file until the user saves it
         state.memory.story = storyText;
       }
       paint();
@@ -150,6 +169,7 @@ export async function mount$(root, params, shell) {
       busy(go, true, tr(' Reading the posting'));
       cancel.classList.remove('hidden');
       cancel.onclick = () => ctrl.abort();
+      job.readOnly = true;                      // what is typed now would be in neither the analysis nor the draft
       status.textContent = tr('Comparing the posting with your background');
       try {
         const an = await analyzeJob(jobText, {
@@ -160,7 +180,7 @@ export async function mount$(root, params, shell) {
         if (left) return;
         const app = ctx.app || newApp();
         const market = app.country;
-        app.job = { text: jobText, analysis: an };
+        app.job = { text: jobText, analysis: an };           // a change that was kept is in it now
         app.title = an.job.title || tr('Application');
         app.company = an.job.company;
         app.location = an.job.city;
@@ -176,10 +196,12 @@ export async function mount$(root, params, shell) {
         if (ctx.radarId) await linkApp(ctx.radarId, app.id).catch(() => {});
         await clearDraft().catch(() => {});
         ctx.app = app;
+        rests();
         if (!left) stepTwo();
       } catch (e) {
         if (!left && !(e && e.name === 'AbortError')) toast(e.message || String(e), { type: 'bad', action: e.kind === 'setup' || e.kind === 'auth' ? { label: tr('Open Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } : null });
         busy(go, false);
+        job.readOnly = false;
         status.textContent = '';
         cancel.classList.add('hidden');
       } finally { ctx.busy = null; }
@@ -194,7 +216,7 @@ export async function mount$(root, params, shell) {
           h('div.pane-foot', saved, h('div.grow'), h('button.btn.btn-sm.btn-ghost', { onclick: () => shell.navigate('memory') }, tr('Open memory')), saveBtn)),
         h('div.card.pane',
           h('div.card-head', h('div.h3', tr('The job posting'))),
-          h('div.pane-body', origin, job, h('div.grid-2', field(tr('Country of the job'), countrySel), field(tr('Language of the documents'), langSel))),
+          h('div.pane-body', origin, again, job, h('div.grid-2', field(tr('Country of the job'), countrySel), field(tr('Language of the documents'), langSel))),
           h('div.pane-foot', status, cancel, go))));
     paint();
     if (!job.value) job.focus();
@@ -322,11 +344,11 @@ export async function mount$(root, params, shell) {
           h('div', h('div.eyebrow.mb-8', tr('Colour')), pal),
           h('div', h('div.eyebrow.mb-8', tr('Font')), fnt))),
       h('div.actionbar',
-        h('button.btn.btn-ghost', { onclick: async () => { await save.flush(); leave = null; ctx.jobText = app.job.text; stepOne(); } }, ic('arrowLeft', 16), tr('Back')),
+        h('button.btn.btn-ghost', { onclick: async () => { await save.flush(); leave = null; stepOne(); } }, ic('arrowLeft', 16), tr('Back')),
         h('div.grow'), goOn, memSw, gen));
   }
 
-  if (ctx.app && ctx.app.job && ctx.app.job.analysis) stepTwo();
+  if (ctx.app && ctx.app.job.analysis && !ctx.app.job.edited) stepTwo();
   else stepOne();
 
   const off = subscribe((what) => { if (what === 'memory' && reread) reread(); });
@@ -335,7 +357,7 @@ export async function mount$(root, params, shell) {
     off();
     if (ctx.busy) ctx.busy.abort();
     await persistDraft.flush();
-    await persistStory.flush();
+    await own.flush();
     if (leave) await leave();
   };
 }

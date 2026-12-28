@@ -47,6 +47,9 @@ export const SOURCES = {
 export const aboutSource = (id, country) => SOURCES[id].about.replace('{n}', (BOARDS[country] || []).length);
 
 const GAPS = tr('Some questions stayed without an answer. The next search asks them again.');
+/** Names that no question has room for, with many places and many names. */
+const noRoom = (names, asked) => { const out = names.filter((t) => !asked.includes(t)); return out.length ? tr`No room for ${out.join(', ')}: fewer places or other names help.` : ''; };
+const notes = (...list) => list.filter(Boolean).join(' ');
 const TOO_MANY = tr('More ads than the Radar reads at once: it took the newest.');
 
 export class SourceError extends Error {
@@ -118,8 +121,7 @@ const BA_HEADERS = { 'X-API-Key': 'jobboerse-jobsuche' };   // the public key of
 
 /** The searches for one profile. The agency files working students, interns and trainees under one heading (34). */
 export function baQueries(p) {
-  const terms = searchTerms(p).slice(0, 8);
-  const places = p.places.slice(0, 3).map((x) => ({ wo: x.name, umkreis: x.km || 0 }));
+  const places = p.places.map((x) => ({ wo: x.name, umkreis: x.km || 0 }));
   if (p.anywhere || !places.length) places.push({});                 // no place means all of Germany
   const kinds = [];
   if (!p.types.length || has(p, 'full', 'part', 'mini')) {
@@ -128,8 +130,8 @@ export function baQueries(p) {
   if (has(p, 'student', 'intern', 'trainee')) kinds.push({ angebotsart: 34 });
   if (has(p, 'apprentice')) kinds.push({ angebotsart: 4 });
   const out = [];
-  for (const w of places) for (const was of terms) for (const k of kinds) out.push({ was, ...w, ...k });
-  return out.slice(0, 40);
+  for (const was of searchTerms(p)) for (const w of places) for (const k of kinds) out.push({ was, ...w, ...k });
+  return out.slice(0, 40);                                         // where that is too much, the last names stay out, not a whole place
 }
 
 const BA_KINDS = { AUSBILDUNG: ['apprentice'], PRAKTIKUM_TRAINEE: ['student', 'intern', 'trainee'] };
@@ -177,7 +179,7 @@ async function ba({ profile, days, signal, onProgress }) {
     onProgress(++done, qs.length);
   });
   if (failed && failed === qs.length) throw new SourceError(tr('Arbeitsagentur did not answer.'));
-  return { jobs: [...found.values()], note: cut ? tr('More ads than the Radar reads at once: it took the first ones.') : failed ? GAPS : '', partial: failed > 0 };
+  return { jobs: [...found.values()], note: notes(cut ? tr('More ads than the Radar reads at once: it took the first ones.') : failed ? GAPS : '', noRoom(searchTerms(profile), qs.map((q) => q.was))), partial: failed > 0 };
 }
 
 /** Coordinates of any place in Germany, asked from the agency's own search: { lat, lon }, or null when it knows no such place. */
@@ -255,7 +257,7 @@ export function gupyQueries(p) {
   const learn = typesOf(LEARN.filter((k) => p.types.includes(k)));
   return where.flatMap((w) => [
     ...(learn ? [{ ...w, jobTypes: learn }] : []),
-    ...fieldsOnce(p).slice(0, 10).map((t) => ({ term: fieldOf(t, 'br'), ...w, ...(types ? { jobTypes: types } : {}) })),
+    ...fieldsOnce(p).slice(0, Math.max(10, Math.floor(50 / where.length))).map((t) => ({ term: fieldOf(t, 'br'), ...w, ...(types ? { jobTypes: types } : {}) })),
   ]);
 }
 
@@ -301,7 +303,7 @@ async function gupy({ profile, days, signal, onProgress }) {
     onProgress(++done, qs.length);
   });
   if (failed && failed === qs.length) throw new SourceError(tr('Gupy did not answer.'));
-  return { jobs: [...found.values()], note: cut ? TOO_MANY : failed ? GAPS : '', partial: failed > 0 };
+  return { jobs: [...found.values()], note: notes(cut ? TOO_MANY : failed ? GAPS : '', noRoom(fieldsOnce(profile).map((t) => fieldOf(t, 'br')), qs.map((q) => q.term))), partial: failed > 0 };
 }
 
 // ---------------------------------------------------------------------------------- Adzuna and JSearch (the user's own key)
@@ -317,14 +319,14 @@ export function phrases(p) {
 }
 
 async function adzuna({ profile, days, signal, onProgress, spend }) {
-  const terms = phrases(profile).slice(0, 8);
-  const places = profile.places.slice(0, profile.anywhere ? 1 : 2);
+  const places = profile.places.slice(0, profile.anywhere ? 1 : 4);
   if (profile.anywhere || !places.length) places.push(null);
+  const terms = phrases(profile).slice(0, Math.floor(24 / places.length));
   const calls = terms.flatMap((what) => places.map((w) => ({ what, ...(w ? { where: plainTown(w, profile.country), distance: Math.max(5, w.km) } : {}) })));
-  const allowed = spend('adzuna', calls.length, 120);
   const jobs = new Map();
-  for (let i = 0; i < allowed; i++) {
-    const j = await keeping(() => [...jobs.values()], () => get(`${ENDPOINTS.adzuna.replace('{country}', profile.country)}/1?${query({ app_id: profile.sources.adzunaId, app_key: '{{secret}}', ...calls[i], max_days_old: days, sort_by: 'date', results_per_page: 50 })}`, { signal, name: 'Adzuna', secret: KEYS.adzuna.name }));
+  let made = 0;
+  for (; made < calls.length && spend('adzuna', 1, 120); made++) {
+    const j = await keeping(() => [...jobs.values()], () => get(`${ENDPOINTS.adzuna.replace('{country}', profile.country)}/1?${query({ app_id: profile.sources.adzunaId, app_key: '{{secret}}', ...calls[made], max_days_old: days, sort_by: 'date', results_per_page: 50 })}`, { signal, name: 'Adzuna', secret: KEYS.adzuna.name }));
     for (const x of j.results || []) {
       if (!x || !x.id) continue;
       jobs.set(String(x.id), {
@@ -334,10 +336,10 @@ async function adzuna({ profile, days, signal, onProgress, spend }) {
         url: web(x.redirect_url), posted: iso(x.created), text: htmlToText(x.description), excerpt: true,
       });
     }
-    onProgress(i + 1, allowed);
+    onProgress(made + 1, calls.length);
     await sleep(300);
   }
-  return { jobs: [...jobs.values()], note: allowed < calls.length ? tr('Today\'s requests are used up.') : '', partial: allowed < calls.length };
+  return { jobs: [...jobs.values()], note: notes(made < calls.length ? tr('Today\'s requests are used up.') : '', noRoom(phrases(profile), terms)), partial: made < calls.length };
 }
 
 // "... Ver mais", or a last sentence that breaks off: "Learn and", "conhecimento em"
@@ -347,17 +349,58 @@ const passedOn = (text, country) => { const t = country === 'br' ? unglue(text) 
 /** A stored advert as it would be read today. */
 export const mended = (j, country) => (j.source === 'jsearch' && j.text ? { ...j, ...passedOn(j.text, country) } : j);
 
-async function jsearch({ profile, days, signal, onProgress, spend, turn }) {
-  const terms = phrases(profile);
+// The free plan of JSearch has 200 requests a month, and every page of ten ads is one. So its questions take turns.
+const JSEARCH_DAY = 6;
+const JSEARCH_MONTH = 190;
+const JSEARCH_SPARE = 24;              // who has asked less than this in the last month has some to spare: twice as many for today
+const AGAIN_HOURS = 2;                 // the same question brings nothing new before that
+
+/** Everything there is to ask JSearch, one place after the other: { text, term, place, main }. `main`: a job the user wants, not one of its other names. */
+export function jsearchQuestions(p) {
+  const land = countryOf(p.country);
+  const where = [...new Set(p.places.map((w) => plainTown(w, land.code)))];
+  if (p.anywhere || !where.length) where.push(land.name);
+  const others = new Set(p.also.filter((t) => !p.titles.includes(t)));
+  const terms = phrases(p);
+  return where.flatMap((place) => terms.map((term) => ({ text: `${term} in ${place}`, term, place, main: !others.has(term) })));
+}
+
+/**
+ * The next `n` questions. The jobs the user wants come first until each has been asked once; from then on they get two
+ * turns of three, the other names the third. Among each of them, the one that has waited longest is next.
+ */
+export function jsearchNext(p, n, turn = 0) {
+  const { asked, since } = p.run;
+  const rests = (q) => { const h = (Date.now() - Date.parse(q.at)) / 3600000; return q.at > since && h >= 0 && h < AGAIN_HOURS; };
+  const due = jsearchQuestions(p).map((q) => ({ ...q, at: asked[q.text] || '' })).filter((q) => !rests(q)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const main = due.filter((q) => q.main);
+  const others = due.filter((q) => !q.main);
+  const out = [];
+  for (let i = turn; out.length < n && (main.length || others.length); i++) {
+    out.push((main.length && (!main[0].at || !others.length || i % 3 < 2) ? main : others).shift());
+  }
+  return out;
+}
+
+/** About how many days it takes until every question has been asked, when `share` countries use the same plan. */
+export function jsearchRound(p, share = 1) {
+  const all = jsearchQuestions(p);
+  const main = all.filter((q) => q.main).length;
+  const day = JSEARCH_DAY / share;
+  const often = (day * 2) / 3;                                       // what the jobs the user wants can take of a day
+  return Math.max(1, Math.ceil(main > often ? main / day + (all.length - main) / (day - often) : (all.length - main) / (day - main)));
+}
+
+async function jsearch({ profile, signal, onProgress, spend, turn, before = () => 0, share = 1, answered = () => {} }) {
   const land = countryOf(profile.country);
-  const where = profile.places.map((w) => plainTown(w, land.code));
-  if (profile.anywhere || !where.length) where.push(land.name);
-  const all = terms.flatMap((t) => where.map((w) => `${t} in ${w}`));
-  const allowed = spend('jsearch', Math.min(2, all.length), 6, 190);
-  const span = Math.max(days, Math.ceil(all.length / 6) + 1);         // with many job names it takes days until each has had its turn
+  const qs = jsearchNext(profile, Math.ceil(JSEARCH_DAY / share), turn('jsearch'));
   const jobs = new Map();
-  for (let i = 0; i < allowed; i++) {
-    const q = all[(turn('jsearch') + i) % all.length];
+  const day = before('jsearch') < JSEARCH_SPARE ? 2 * JSEARCH_DAY : JSEARCH_DAY;
+  let made = 0;
+  for (; made < qs.length && spend('jsearch', 1, day, JSEARCH_MONTH); made++) {
+    const { text: q, at } = qs[made];
+    // only what is new since this question was last asked: an answer has room for ten ads
+    const span = at > profile.run.since ? (Date.now() - Date.parse(at)) / 86400000 + 1 : Infinity;
     const j = await keeping(() => [...jobs.values()], () => get(`${ENDPOINTS.jsearch}?${query({ query: q, country: land.code, date_posted: span <= 3 ? '3days' : span <= 7 ? 'week' : 'month', page: 1, num_pages: 1 })}`, { headers: { 'X-RapidAPI-Key': '{{secret}}', 'X-RapidAPI-Host': KEYS.jsearch.host }, signal, name: 'JSearch', secret: KEYS.jsearch.name }));
     const list = Array.isArray(j.data) ? j.data : (j.data && j.data.jobs) || [];
     for (const x of list) {
@@ -370,10 +413,11 @@ async function jsearch({ profile, days, signal, onProgress, spend, turn }) {
         url: web((direct && direct.apply_link) || x.job_apply_link || x.job_google_link), posted: iso(x.job_posted_at_datetime_utc || x.job_posted_at_timestamp), ...passedOn(htmlToText(x.job_description), land.code),
       });
     }
-    onProgress(i + 1, allowed);
+    answered(q);
+    turn('jsearch', 1);
+    onProgress(made + 1, qs.length);
   }
-  turn('jsearch', allowed);
-  return { jobs: [...jobs.values()], note: allowed ? '' : tr('Today\'s searches are used up.'), partial: !allowed };
+  return { jobs: [...jobs.values()], note: qs.length && !made ? tr('Today\'s searches are used up.') : '', partial: qs.length > 0 && !made };
 }
 
 // ---------------------------------------------------------------------------------- employers' career pages

@@ -4,7 +4,7 @@ import { h, ic, mount, clear, toast, menu, confirmDialog, segmented, switchEl } 
 import { app as hostApp } from '../host.js';
 import { relTime } from '../util.js';
 import * as engine from '../radar/engine.js';
-import { SOURCES } from '../radar/sources.js';
+import { SOURCES, jsearchQuestions, jsearchRound } from '../radar/sources.js';
 import { typeLabel } from '../radar/profile.js';
 import { COUNTRIES, CODES, countryOf } from '../radar/countries.js';
 import { STRONG } from '../radar/match.js';
@@ -143,6 +143,24 @@ export async function mount$(root, params, shell) {
       !x.left || x.error ? null : x.full ? tr`${x.by} reads no more than ${x.full} ads a day. The rest follow tomorrow.` : plural(x.left, '{0} more ad waits for the next search.', '{0} more ads wait for the next search.'));
   }
 
+  /** JSearch answers so few questions a day that the names of a search take turns: when each of them was last asked. */
+  function turnsOf(p) {
+    const all = jsearchQuestions(p).map((q) => ({ ...q, at: p.run.asked[q.text] || '' })).sort((a, b) => (a.at > b.at ? -1 : a.at < b.at ? 1 : 0));
+    const rows = new Map();
+    for (const q of all) { const when = q.at ? relTime(q.at) : tr('Not yet'); if (!rows.has(when)) rows.set(when, []); rows.get(when).push(q); }
+    const places = new Set(all.map((q) => q.place)).size;
+    const names = (qs) => [...new Set(qs.map((q) => q.term))].map((term) => {
+      const at = qs.filter((q) => q.term === term);
+      return at.length < places ? `${term} (${at.map((q) => q.place).join(', ')})` : term;
+    });
+    const days = jsearchRound(p, engine.sharing('jsearch'));
+    return h('div.mt-12', { id: 'radar-turns' },
+      h('table.table.small', h('thead', h('tr', h('th.nowrap', tr('Asked at JSearch')), h('th', tr('Job names')))),
+        h('tbody', [...rows].map(([when, qs]) => h('tr.still', h('td.nowrap', when), h('td', names(qs).join(', ')))))),
+      h('div.small.soft.mt-8', tr('The free plan of JSearch covers about six questions a day, so your job names take turns: the jobs you want first and most often, then their other names.'),
+        days > 1 ? ' ' + tr`Once through the list takes about ${days} days.` : '', days > 4 ? ' ' + tr('Fewer places or other names make it faster.') : ''));
+  }
+
   function drawStatus() {
     const p = radar.profile;
     const elsewhere = radar.running && radar.running.country !== land.code;
@@ -167,6 +185,7 @@ export async function mount$(root, params, shell) {
           h('tbody', known.map((s) => h('tr.still', h('td', SOURCES[s.id].name), h('td', String(s.found)), h('td', String(s.kept)), h('td.muted', s.error || s.note || ''))))));
         lines.push(h('div.small.soft.mt-8', left.length ? tr`Left out: ${left.join(', ')}.` : tr('Nothing was left out.'),
           r.unread ? ' ' + plural(r.unread, '{0} more ad waits for the next search.', '{0} more ads wait for the next search.') : ''));
+        if (known.some((s) => s.id === 'jsearch')) lines.push(turnsOf(p));
       }
       if (p.reader && r.reader) lines.push(readLine(r.reader));
     } else lines.push(h('div.row', ic('info', 16), h('div.small', tr('No search has run yet.'))));

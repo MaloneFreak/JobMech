@@ -332,6 +332,7 @@ svg { display: block; flex: none; }
 .pane .card-head { flex: none; }
 .pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 14px 14px; gap: 10px; }
 .pane-body .textarea { flex: 1; min-height: 120px; resize: none; }
+.pane-body > div:empty { display: none; }
 .pane-foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--surface-2); border-radius: 0 0 var(--radius) var(--radius); }
 .dropzone { border: 1.5px dashed var(--line-strong); border-radius: var(--radius-sm); padding: 9px 12px; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 12.5px; cursor: pointer; transition: border-color .12s, background .12s; flex: none; }
 .dropzone:hover, .dropzone.over { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }

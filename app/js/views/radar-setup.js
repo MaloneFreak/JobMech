@@ -1,8 +1,9 @@
 // Radar set-up: three steps the first time (CV, wishes, review), and one form with everything later on.
 import { state, saveMemory } from '../store.js';
-import { h, ic, mount, clear, toast, field, switchEl, busy } from '../ui.js';
+import { h, ic, mount, clear, toast, field, switchEl, busy, confirmDialog } from '../ui.js';
 import { app as hostApp } from '../host.js';
-import { storyEditor } from './parts.js';
+import { debounce, unsaved } from '../util.js';
+import { storyEditor, typedStory } from './parts.js';
 import * as engine from '../radar/engine.js';
 import { readBackground } from '../radar/fill.js';
 import { SOURCES, aboutSource } from '../radar/sources.js';
@@ -11,7 +12,7 @@ import { townNames } from '../radar/places.js';
 import { COUNTRIES, CODES, EDUCATION, countryOf } from '../radar/countries.js';
 import { GRADES } from '../radar/grades.js';
 import { PER_BATCH, PER_SEARCH, PER_DAY } from '../radar/reader.js';
-import { typesOf, LANGUAGES, LEVELS, normalizeProfile, fromDetails, whatChanged, missing, saveKey, removeKey, keyInfo } from '../radar/profile.js';
+import { typesOf, LANGUAGES, LEVELS, normalizeProfile, fromDetails, whatChanged, missing, saveKey, removeKey, keyInfo, loadSetup, saveSetup, clearSetup } from '../radar/profile.js';
 import { tr } from '../i18n.js';
 
 const { radar } = engine;
@@ -24,12 +25,13 @@ export function chipsEditor(values, { placeholder = '', max = 30, label = '', ch
   const box = h('div.gapchips');
   const input = h('input.input', { type: 'text', placeholder, spellcheck: 'false', 'aria-label': label || placeholder });
   const draw = () => mount(box, items.map((t, i) => h('span.gapchip', t, h('button', { title: tr`Remove ${t}`, onclick: () => { items.splice(i, 1); draw(); } }, ic('x', 12)))));
+  const typed = () => input.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+  const put = (list, t) => { if (list.length < max && !list.some((x) => x.toLowerCase() === t.toLowerCase())) list.push(t); };
   const add = () => {
-    const parts = input.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
-    for (const t of parts) {
+    for (const t of typed()) {
       const problem = check ? check(t) : '';
       if (problem) { toast(problem, { type: 'bad' }); return false; }
-      if (items.length < max && !items.some((x) => x.toLowerCase() === t.toLowerCase())) items.push(t);
+      put(items, t);
     }
     input.value = '';
     draw();
@@ -41,7 +43,7 @@ export function chipsEditor(values, { placeholder = '', max = 30, label = '', ch
   });
   input.addEventListener('blur', () => { if (input.value.trim()) add(); });
   draw();
-  return { el: h('div.col', box, input), input, get: () => { if (input.value.trim()) add(); return [...items]; } };
+  return { el: h('div.col', box, input), input, get: () => { const all = [...items]; for (const t of typed()) if (!check || !check(t)) put(all, t); return all; } };
 }
 
 /** Buttons that can each be on or off, from a list of { id, label }. */
@@ -286,7 +288,7 @@ function liveForm(p, { ask = false, done = null, onFill, shell }) {
   const set = (next) => { form = searchForm(next); mount(place, form.el); if (note) note.value = next.wishes; };
   set(p);
   const card = fillCard({ land, get, set, shell, note, done, onFill });
-  return { el: h('div.col.gap-16', card.el, place), get, stop: card.stop };
+  return { el: h('div.col.gap-16', card.el, place), get, set, stop: card.stop };
 }
 
 /** Saves the form. Returns false, with a message on the screen, when something is missing. */
@@ -301,33 +303,66 @@ async function store(form, btn) {
 // ---------------------------------------------------------------------------------- edit
 
 export async function editView(root, shell, to = '') {
+  const { country } = radar;
+  const kept = await loadSetup(country);                      // changes that could not be saved last time
   const form = liveForm(radar.profile, { ask: true, shell });
+  const now = () => { const { run, ...said } = form.get(); return JSON.stringify(said); };       // a search that runs meanwhile changes `run`
+  let was = now();
+  if (kept && kept.edit) form.set(kept.p);
   const save = h('button.btn.btn-accent', ic('search', 16), tr('Save and search'));
-  save.addEventListener('click', async () => { if (await store(form, save)) shell.navigate('radar', { search: true }); });
+  save.addEventListener('click', async () => { if (await store(form, save)) { was = now(); shell.navigate('radar', { search: true }); } });
+  const cancel = h('button.btn.btn-ghost', tr('Cancel'));
+  cancel.addEventListener('click', async () => { was = now(); await clearSetup(country).catch(() => {}); shell.navigate('radar'); });
+  // Only the button saves this form: whoever leaves with changes in it is asked.
+  const ask = async () => {
+    if (now() === was) return;
+    if (!(await confirmDialog(tr`Save your changes to the search ${countryOf(country).in}?`, tr('You changed what the Radar looks for and have not saved it.'), { ok: tr('Save'), cancel: tr('Discard'), must: true }))) await clearSetup(country).catch(() => {});
+    else if (!(await store(form, save))) {
+      const p = form.get();
+      await saveSetup(country, { edit: true, p });
+      toast(tr('Your changes are not part of the search yet. They are kept under Edit search until you complete them.'), { type: 'info', ms: 12000, action: { label: tr('Edit search'), fn: () => shell.navigate('radar', { country, edit: true }) } });
+    }
+    was = now();
+  };
+  unsaved.add(ask);
   mount(root,
     h('div.topbar', h('div.title.grow', h('div.display', tr`Edit search ${countryOf(radar.country).in}`), h('div.small.muted.mt-4', tr('Ads you already have are judged again when you save.')))),
-    h('div.scroll', h('div.page', { style: { maxWidth: '760px' } }, form.el)),
-    h('div.actionbar', h('button.btn.btn-ghost', { onclick: () => shell.navigate('radar') }, tr('Cancel')), h('div.grow'), save));
+    h('div.scroll', h('div.page.col.gap-16', { style: { maxWidth: '760px' } }, kept && kept.edit ? h('div.notice.warn', ic('alert', 16), h('div', tr('These changes are not saved yet.'))) : null, form.el)),
+    h('div.actionbar', cancel, h('div.grow'), save));
   const target = to && root.querySelector('#radar-' + to);
   if (target) target.scrollIntoView({ block: 'start' });
-  return () => { form.stop(); clear(root); };
+  return async () => { form.stop(); unsaved.delete(ask); await ask(); clear(root); };
 }
 
 // ---------------------------------------------------------------------------------- first time, in three steps
 
 export async function setupView(root, shell) {
-  let step = 0;
-  let p = engine.starter(radar.country);
-  const own = fromDetails(p.country, state.profile);
-  if (!p.languages.length) p.languages = own.languages;
-  if (!p.places.length && !p.anywhere && !p.remote) p.places = own.places;
-  let filled = null;                                           // what the AI has put into the search, for the last step
-  let asked = '';                                              // the jobs and wishes it was asked for: the same ones need no second request
+  const { country } = radar;
+  const kept = await loadSetup(country);                       // where the user left off
+  const old = kept && !kept.edit ? kept : { step: 0, p: null };
+  let step = [0, 1, 2].includes(old.step) ? old.step : 0;
+  let p = old.p || engine.starter(country);
+  if (!step) {
+    const own = fromDetails(p.country, state.profile);
+    if (!p.languages.length) p.languages = own.languages;
+    if (!p.places.length && !p.anywhere && !p.remote) p.places = own.places;
+  }
+  const { before, after } = old.filled || {};
+  let filled = before && after ? { ...old.filled, before: normalizeProfile(before), after: normalizeProfile(after) } : null;       // what the AI has put into the search, for the last step
+  let asked = String(old.asked || '');                         // the jobs and wishes it was asked for: the same ones need no second request
+  const background = await typedStory();
   const wants = () => JSON.stringify([p.titles, p.wishes]);
   let form = null;
   let busyCtrl = null;
   let closed = false;
   const names = [tr('Your CV'), tr('What you want'), tr('Check')];
+
+  // From the second step on, what is on the screen is kept until the search is saved.
+  let now = () => p;
+  let begun = !!old.p;
+  const keep = debounce(() => (closed || !begun ? null : saveSetup(country, { step, p: { ...now(), on: false }, filled, asked }).catch(() => {})), 500);
+  const HEARD = ['input', 'change', 'click'];
+  for (const what of HEARD) root.addEventListener(what, keep);
 
   const dots = () => { const el = h('div.steps'); names.forEach((n, i) => { if (i) el.appendChild(h('span.bar')); el.appendChild(h('div.step' + (i === step ? '.on' : i < step ? '.done' : ''), h('span.n', i < step ? ic('check', 11) : String(i + 1)), n)); }); return el; };
   const frame = (title, text, body, ...actions) => mount(root,
@@ -336,25 +371,26 @@ export async function setupView(root, shell) {
     h('div.actionbar', actions));
   const back = (n, leave) => h('button.btn.btn-ghost', { onclick: () => { if (busyCtrl) busyCtrl.abort(); leave(); go(n); } }, ic('arrowLeft', 16), tr('Back'));
   const others = () => engine.active().filter((c) => c !== radar.country);
-  const go = (n) => { if (form) form.stop(); form = null; step = n; [cv, wishes, check][n](); };
+  const go = (n) => { if (form) form.stop(); form = null; step = n; begun = begun || n > 0; now = () => p; [cv, wishes, check][n](); };
 
   function cv() {
     const known = (state.memory.story || '').trim().length >= 80;
-    const story = storyEditor({ value: state.memory.story });
+    const story = storyEditor({ value: background.text, onInput: (text) => background.type(text) });
+    const remember = async () => { state.memory.story = story.value.trim(); await saveMemory(); await background.saved(); };
+    background.offer((text) => { if (story.textarea.isConnected) { story.value = text; background.type(text); } });
     story.textarea.style.minHeight = '280px';
     const next = h('button.btn.btn-accent', tr('Continue'), ic('arrowRight', 16));
     next.addEventListener('click', async () => {
       if (state.memory.story !== story.value.trim()) asked = '';                 // there is more to read now
-      state.memory.story = story.value.trim();
-      await saveMemory();
+      await remember();
       go(1);
+      keep();
     });
     const lands = h('div.row.wrap', { id: 'radar-country' }, CODES.map((c) => h('button.pick' + (c === radar.country ? '.on' : ''), {
       type: 'button', 'aria-pressed': String(c === radar.country),
       onclick: async () => {
         if (c === radar.country) return;
-        state.memory.story = story.value.trim();
-        await saveMemory();
+        await remember();
         shell.navigate('radar', { country: c });
       },
     }, c === radar.country ? ic('check', 13) : null, tr(COUNTRIES[c].name))));
@@ -385,20 +421,20 @@ export async function setupView(root, shell) {
         field(tr('Anything else that matters?'), note, wishHint(land))));
     };
     set(p);
-    const collect = () => {
-      const now = read();
+    now = () => {
+      const said = read();
       // other names belong to their jobs: for other jobs they are proposed anew
-      const same = now.titles.join('\n').toLowerCase() === p.titles.join('\n').toLowerCase();
-      p = normalizeProfile({ ...p, ...now, also: same || !asked ? p.also : [] });
-      return p;
+      const same = said.titles.join('\n').toLowerCase() === p.titles.join('\n').toLowerCase();
+      return normalizeProfile({ ...p, ...said, also: same || !asked ? p.also : [] });
     };
-    const card = fillCard({ land, get: collect, set, shell, done: filled, onFill: (what) => { filled = what; asked = what && !what.lack ? wants() : ''; } });
+    const collect = () => { p = now(); return p; };
+    const card = fillCard({ land, get: collect, set, shell, done: filled, onFill: (what) => { filled = what; asked = what && !what.lack ? wants() : ''; keep(); } });
     form = card;
     const status = h('div.small.muted.grow.ellipsis', { role: 'status' });
     const next = h('button.btn.btn-accent', tr('Continue'), ic('arrowRight', 16));
     const skip = h('button.btn.btn-ghost.hidden', tr('Continue without AI'));
-    const onward = () => { if (filled) filled = { ...filled, after: p }; go(2); };
-    skip.addEventListener('click', () => { if (busyCtrl) busyCtrl.abort(); collect(); filled = null; go(2); });
+    const onward = () => { if (filled) filled = { ...filled, after: p }; go(2); keep(); };
+    skip.addEventListener('click', () => { if (busyCtrl) busyCtrl.abort(); collect(); filled = null; go(2); keep(); });
     next.addEventListener('click', async () => {
       card.stop();
       collect();
@@ -415,6 +451,7 @@ export async function setupView(root, shell) {
         asked = fill.lack ? '' : wants();
         filled = { before, after: p, why: fill.why, lack: fill.lack, setup: fill.setup };
         go(2);
+        keep();
       } catch (e) {
         if (closed || ctrl.signal.aborted) return;
         toast(tr`The AI could not read your background: ${e.message || e} You can fill in the search by hand.`, { type: 'bad' });
@@ -427,13 +464,26 @@ export async function setupView(root, shell) {
   }
 
   function check() {
-    form = liveForm(p, { done: filled, shell, onFill: (what) => { asked = what && !what.lack ? 'yes' : ''; } });
+    form = liveForm(p, { done: filled, shell, onFill: (what) => { filled = what; asked = what && !what.lack ? 'yes' : ''; keep(); } });
+    now = form.get;
     const start = h('button.btn.btn-accent', ic('target', 16), tr('Start the Radar'));
-    start.addEventListener('click', async () => { if (await store(form, start)) shell.navigate('radar', { search: true }); });
+    start.addEventListener('click', async () => {
+      closed = true;                                           // saving clears what was kept
+      closed = await store(form, start);
+      if (closed) shell.navigate('radar', { search: true }); else keep();
+    });
     frame(tr('Is this right?'), tr('This is what the Radar will look for. Change anything; you can also do it later.'), form.el,
       h('button.btn.btn-ghost', { onclick: () => { p = form.get(); p.on = false; filled = null; if (asked) asked = wants(); go(1); } }, ic('arrowLeft', 16), tr('Back')), h('div.grow'), start);
   }
 
-  go(0);
-  return () => { closed = true; if (busyCtrl) busyCtrl.abort(); if (form) form.stop(); clear(root); };
+  go(step);
+  return async () => {
+    if (busyCtrl) busyCtrl.abort();
+    for (const what of HEARD) root.removeEventListener(what, keep);
+    await keep.flush();
+    await background.flush();
+    closed = true;
+    if (form) form.stop();
+    clear(root);
+  };
 }
