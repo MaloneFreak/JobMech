@@ -1,7 +1,7 @@
 // New application: (1) your background + the job posting, (2) fit, questions and design, then the documents.
 import { linkApp, getJob } from '../radar/engine.js';
 import { app as hostApp } from '../host.js';
-import { state, subscribe, newApp, getApp, saveApp, saveMemory, loadDraft, saveDraft, clearDraft } from '../store.js';
+import { state, subscribe, newApp, getApp, saveApp, saveMemory, loadDraft, saveDraft, clearDraft, loadStoryDraft, saveStoryDraft, clearStoryDraft } from '../store.js';
 import { h, ic, mount, clear, toast, field, switchEl, busy } from '../ui.js';
 import { storyEditor } from './parts.js';
 import { analyzeJob, finishedParts } from '../ai/pipeline.js';
@@ -37,22 +37,45 @@ export async function mount$(root, params, shell) {
     if (!ctx.app) { toast(tr('This application could not be opened: its file is missing or damaged.'), { type: 'bad' }); shell.navigate('applications'); return null; }
     ctx.jobText = (ctx.app.job && ctx.app.job.text) || '';
   } else if (params.fresh) {
+    const old = await loadDraft().catch(() => null);
     await clearDraft().catch(() => {});
+    if (old && String(old.jobText || '').trim().length >= 120) {
+      toast(tr('The posting you had here was cleared.'), { type: 'info', ms: 9000, action: { label: tr('Bring it back'), fn: async () => { await saveDraft(old).catch(() => {}); shell.navigate('compose'); } } });
+    }
   } else {
     const d = await loadDraft();
     if (d) { ctx.jobText = d.jobText || ''; ctx.country = d.country || 'auto'; ctx.language = d.language || 'auto'; ctx.url = d.url || ''; ctx.radarId = d.radarId || ''; ctx.excerpt = !!d.excerpt; }
   }
+
+  // What was typed as background and is not in memory yet. Memory may have changed since: text that was only added is
+  // added to what it holds now, anything else waits for the user to decide.
+  const unsaved = await loadStoryDraft().catch(() => null);
+  const own = { story: null, base: state.memory.story };
+  if (unsaved && unsaved.story && unsaved.story.trim() !== state.memory.story.trim()) {
+    const base = String(unsaved.base || '').trim();
+    const mem = state.memory.story.trim();
+    const added = unsaved.story.trim().startsWith(base) ? unsaved.story.trim().slice(base.length).trim() : '';
+    if (mem === base) own.story = unsaved.story;
+    else if (added) { if (!mem.includes(added)) own.story = mem ? mem + '\n\n' + added : added; } else {
+      toast(tr('Text you typed here earlier was never saved, and your memory has changed since.'), { type: 'info', ms: 15000, action: { label: tr('Use my text'), fn: () => { if (ctx.useStory) ctx.useStory(unsaved.story); } } });
+    }
+  }
+  const persistStory = debounce(async () => {
+    const mine = own.story != null && own.story.trim() !== own.base.trim();
+    try { await (mine ? saveStoryDraft({ story: own.story, base: own.base }) : clearStoryDraft()); } catch (e) { toast(tr('The last change could not be saved: ') + e.message, { type: 'bad' }); }
+  }, 600);
 
   const persistDraft = debounce(() => (ctx.app ? null : saveDraft({ jobText: ctx.jobText, country: ctx.country, language: ctx.language, url: ctx.url, radarId: ctx.radarId, excerpt: ctx.excerpt }).catch(() => {})), 600);
 
   // ================================================================== step 1
   function stepOne() {
     const mem = state.memory;
-    const story = storyEditor({ value: mem.story, onInput: () => markDirty() });
+    const story = storyEditor({ value: own.story ?? mem.story, onInput: () => markDirty() });
+    ctx.useStory = (text) => { story.value = text; markDirty(); };
     let known = mem.story;
     reread = () => {
       if (story.value.trim() === known.trim()) story.value = state.memory.story;      // nothing of the user's own in there
-      known = state.memory.story;
+      known = own.base = state.memory.story;
       paint();
     };
     const saved = h('span.tiny.muted');
@@ -67,10 +90,12 @@ export async function mount$(root, params, shell) {
       saveBtn.disabled = !dirty || n < 1;
       saved.textContent = n ? tr`${n.toLocaleString(locale())} characters` + (facts ? ' · ' + (facts === 1 ? tr`${facts} saved fact` : tr`${facts} saved facts`) : '') : '';
     };
-    const markDirty = () => paint();
+    const markDirty = () => { own.story = story.value; persistStory(); paint(); };
+    const inMemory = () => { own.story = null; own.base = known = state.memory.story; persistStory(); return persistStory.flush(); };
     saveBtn.addEventListener('click', async () => {
       state.memory.story = story.value.trim();
       try { await saveMemory(); } catch (e) { toast(tr('Could not save to memory: ') + e.message, { type: 'bad' }); return; }
+      await inMemory();
       paint();
       toast(tr('Your background was saved to memory.'));
     });
@@ -101,16 +126,23 @@ export async function mount$(root, params, shell) {
     const cancel = h('button.btn.btn-ghost.hidden', tr('Cancel'));
 
     go.addEventListener('click', async () => {
+      if (go.disabled) return;
       const storyText = story.value.trim();
       const jobText = job.value.trim();
       if (storyText.length < 80) { toast(tr('Tell JobMech about yourself first: paste your CV or attach a file on the left.'), { type: 'bad' }); story.textarea.focus(); return; }
       if (jobText.length < 120) { toast(tr('Paste the full job posting on the right.'), { type: 'bad' }); job.focus(); return; }
+      go.disabled = true;                       // a double click must not start two
       const ready = await readiness();
-      if (!ready.ok) { toast(ready.reason, { type: 'bad', action: { label: tr('Open Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
+      if (left) return;
+      if (!ready.ok) { go.disabled = false; toast(ready.reason, { type: 'bad', action: { label: tr('Open Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
 
-      state.memory.story = storyText;
       if (state.settings.memory.autoSave !== false) {
-        try { await saveMemory(); } catch (e) { toast(tr('Could not save to memory: ') + e.message, { type: 'bad' }); return; }
+        state.memory.story = storyText;
+        try { await saveMemory(); } catch (e) { go.disabled = false; toast(tr('Could not save to memory: ') + e.message, { type: 'bad' }); return; }
+        await inMemory();
+      } else {
+        await persistStory.flush();              // the text stays out of the file until the user saves it
+        state.memory.story = storyText;
       }
       paint();
       const ctrl = new AbortController();
@@ -258,7 +290,13 @@ export async function mount$(root, params, shell) {
     const goOn = h('span.small.muted.hidden', tr('The CV of the last attempt is kept.'));
     finishedParts(app).then((p) => { if (p) { gen.lastChild.textContent = tr('Continue writing'); goOn.classList.remove('hidden'); } }).catch(() => {});
     gen.addEventListener('click', async () => {
+      if (gen.disabled) return;
+      gen.disabled = true;
+      try { await generate(); } finally { gen.disabled = false; }
+    });
+    const generate = async () => {
       const ready = await readiness();
+      if (left) return;
       if (!ready.ok) { toast(ready.reason, { type: 'bad', action: { label: tr('Open Settings'), fn: () => shell.navigate('settings', { tab: 'ai' }) } }); return; }
       if (!app.title) app.title = tr('Application');
       await save.flush();
@@ -267,7 +305,7 @@ export async function mount$(root, params, shell) {
       if (!ok) return;
       if (ctx.saveToMemory) { try { await commitMemory(app); } catch (e) { toast(tr('Could not save to memory: ') + e.message, { type: 'bad' }); } }
       shell.navigate('studio', { id: app.id });
-    });
+    };
 
     mount(root,
       h('div.topbar', h('div.title.grow', h('div.display.ellipsis', app.title || tr('New application')), h('div.small.muted.mt-4.ellipsis', [app.company, app.location].filter(Boolean).join(' · ') || tr('Check the details, answer what you can, choose the look.'))), stepsEl(2)),
@@ -297,6 +335,7 @@ export async function mount$(root, params, shell) {
     off();
     if (ctx.busy) ctx.busy.abort();
     await persistDraft.flush();
+    await persistStory.flush();
     if (leave) await leave();
   };
 }

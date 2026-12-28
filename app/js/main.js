@@ -1,13 +1,13 @@
 // JobMech 2 - application shell: start-up, theme, sidebar and navigation between views.
 import * as store from './store.js';
 import { state, statusOf } from './store.js';
-import { h, ic, mount, toast, clear, pressable, confirmDialog } from './ui.js';
+import { h, ic, mount, toast, clear, pressable, confirmDialog, afterPress, keepFocus } from './ui.js';
 import { app as hostApp, on, damaged } from './host.js';
 import { showWith, startDaily, announceJobs, tellBackground } from './daily.js';
 import { dueCount } from './tracker.js';
 import { activeConfig, readiness } from './ai/client.js';
 import { country } from './countries.js';
-import { flushPending } from './util.js';
+import { flushPending, unsaved } from './util.js';
 import { checkForUpdate, available } from './update.js';
 import * as radar from './radar/engine.js';
 import { tr } from './i18n.js';
@@ -88,6 +88,12 @@ export function openApp(id, params = {}) {
 // ---------------------------------------------------------------------------------- sidebar
 
 function renderSide() {
+  const top = ($side.querySelector('.app-list') || {}).scrollTop || 0;
+  keepFocus($side, drawSide);
+  $side.querySelector('.app-list').scrollTop = top;
+}
+
+function drawSide() {
   const r = shell.route;
   const cfg = activeConfig();
   const navBtn = (name, icon, label, count, due = 0) => h('button' + (r.name === name ? '.on' : ''), { onclick: () => navigate(name), title: due ? label + ' · ' + (due === 1 ? tr`${due} step is due` : tr`${due} steps are due`) : label },
@@ -105,7 +111,7 @@ function renderSide() {
   });
 
   const search = h('input.input.input-sm', { type: 'search', placeholder: tr('Search'), value: shell.query });
-  search.addEventListener('input', () => { shell.query = search.value; renderSide(); const el = $side.querySelector('input[type=search]'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+  search.addEventListener('input', () => { shell.query = search.value; renderSide(); });
 
   const aiLabel = cfg.p ? cfg.p.name : tr('AI not set up');
   const aiSub = cfg.p ? (cfg.model || tr('no model chosen')) : tr('Click to choose an engine');
@@ -146,6 +152,10 @@ on('app.closing', async (d) => {
       hostApp.closeAnswer(true).catch(() => {});                    // stop waiting, the user decides
       stay = !(await confirmDialog(tr('Close JobMech now?'), tr('The AI is still writing your documents. The part it is working on would be lost; finished parts are kept for the next attempt.'), { ok: tr('Close anyway'), cancel: tr('Keep writing'), danger: true }));
     }
+    if (!stay && !hide && unsaved.size) {
+      hostApp.closeAnswer(true).catch(() => {});
+      for (const ask of [...unsaved]) await ask();
+    }
     if (!stay) {
       const el = document.activeElement;
       if (el && el.isContentEditable) el.blur();                    // text on the page counts once it is left
@@ -169,9 +179,12 @@ on('app.notified', (d) => { goTo(d && d.route).catch(() => {}); });
 
 /** Names the files that could not be read. A copy of each is in backups\damaged, so nothing is lost for good. */
 export function reportDamage() {
-  const names = [...new Set([...damaged.keys(), ...state.unreadable.map((n) => 'applications/' + n)])].map((n) => n.replace(/\//g, '\\'));
+  const shown = (list) => list.slice(0, 5).map((n) => n.replace(/\//g, '\\')).join(', ');
+  const names = [...damaged.keys()];
+  const closed = state.unreadable.map((n) => 'applications/' + n).filter((n) => !damaged.has(n));
+  if (closed.length) toast(tr`These files could not be opened: ${shown(closed)}. Another program may be using them. Start JobMech again to try once more.`, { type: 'bad', ms: 20000 });
   if (!names.length) return;
-  toast(tr`These files are damaged and could not be read: ${names.slice(0, 5).join(', ')}. Copies are in the folder backups\\damaged. If you have a backup, you can restore it under Settings, Data and about.`, { type: 'bad', ms: 20000 });
+  toast(tr`These files are damaged and could not be read: ${shown(names)}. Copies are in the folder backups\\damaged. If you have a backup, you can restore it under Settings, Data and about.`, { type: 'bad', ms: 20000 });
 }
 
 // ---------------------------------------------------------------------------------- start-up
@@ -191,11 +204,11 @@ async function boot() {
   try {
     await store.init();
     applyTheme();
-    store.subscribe((what) => { if (what === 'apps' || what === 'settings') renderSide(); });
-    window.addEventListener('focus', () => { store.reloadMemory().catch(() => {}); });
+    store.subscribe((what) => { if (what === 'apps' || what === 'settings') afterPress(renderSide); });
+    window.addEventListener('focus', () => { const n = damaged.size; store.reloadMemory().then(() => { if (damaged.size > n) reportDamage(); }).catch(() => {}); });
     hostApp.background(state.settings.background.on).catch(() => {});
     await radar.load().catch((e) => hostApp.log('ERROR', 'Radar: ' + (e && e.message ? e.message : e)));
-    radar.subscribe((what) => { if (what !== 'progress') renderSide(); });
+    radar.subscribe((what) => { if (what !== 'progress') afterPress(renderSide); });
     await refreshAi();
 
     if (state.migrated) {
@@ -216,12 +229,13 @@ async function boot() {
     window.__jobmechReady = true;
     showWith(goTo);
     // Quietly, at most once a day, and never in developer mode (the tests stay offline).
-    if (!state.info.dev) { checkForUpdate().then(() => renderSide()).catch(() => {}); radar.startAuto(announceJobs); startDaily(); keepAutostart(); }
+    const lookForUpdate = () => checkForUpdate().then(() => afterPress(renderSide)).catch(() => {});
+    if (!state.info.dev) { lookForUpdate(); setInterval(lookForUpdate, 3 * 3600000); radar.startAuto(announceJobs); startDaily(); keepAutostart(); }
   } catch (e) {
     console.error(e);
     hostApp.log('FATAL', 'Boot failed: ' + (e && e.stack ? e.stack : e));
     const msg = document.getElementById('boot-msg');
-    if (msg) { msg.textContent = tr('JobMech could not start: ') + (e && e.message ? e.message : e); msg.style.color = 'var(--bad)'; }
+    if (msg) { msg.textContent = tr('JobMech could not start: ') + (e && e.message ? e.message : e); msg.style.color = 'var(--bad)'; msg.after(h('button.btn.btn-sm.mt-12', { onclick: () => location.reload() }, ic('refresh', 14), tr('Try again'))); }
     window.__jobmechReady = 'error';
     hostApp.background(false).catch(() => {});               // started without a window: this has to be seen
   }

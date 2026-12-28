@@ -3,7 +3,8 @@
 // own career pages and, with a key of the user's own, Adzuna and JSearch. What a source is told is what the search
 // needs: job names, place, distance, kind of job, and for internships in Brazil the course. Nothing else about the person.
 //
-// Every source returns adverts in one shape:
+// Every source returns { jobs, note, partial }: `partial` when a part of its questions stayed without an answer, so that the
+// next search asks for the same days again. The adverts have one shape:
 //   { id, source, title, company, place, points, remote, mode, kinds, jobs, agency, url, posted, until, salary, text, excerpt, detail }
 //   mode: "remote", "hybrid" or "onsite" where the source says so. The text of an ad can prove it wrong, see match.js.
 //   detail: how to fetch the advert by itself: for its full text, if the list had none, and to see whether it is still online
@@ -45,6 +46,7 @@ export const SOURCES = {
 /** What a source is, in one sentence, for one country. */
 export const aboutSource = (id, country) => SOURCES[id].about.replace('{n}', (BOARDS[country] || []).length);
 
+const GAPS = tr('Some questions stayed without an answer. The next search asks them again.');
 const TOO_MANY = tr('More ads than the Radar reads at once: it took the newest.');
 
 export class SourceError extends Error {
@@ -175,7 +177,7 @@ async function ba({ profile, days, signal, onProgress }) {
     onProgress(++done, qs.length);
   });
   if (failed && failed === qs.length) throw new SourceError(tr('Arbeitsagentur did not answer.'));
-  return { jobs: [...found.values()], note: cut ? tr('More ads than the Radar reads at once: it took the first ones.') : '' };
+  return { jobs: [...found.values()], note: cut ? tr('More ads than the Radar reads at once: it took the first ones.') : failed ? GAPS : '', partial: failed > 0 };
 }
 
 /** Coordinates of any place in Germany, asked from the agency's own search: { lat, lon }, or null when it knows no such place. */
@@ -299,7 +301,7 @@ async function gupy({ profile, days, signal, onProgress }) {
     onProgress(++done, qs.length);
   });
   if (failed && failed === qs.length) throw new SourceError(tr('Gupy did not answer.'));
-  return { jobs: [...found.values()], note: cut ? TOO_MANY : '' };
+  return { jobs: [...found.values()], note: cut ? TOO_MANY : failed ? GAPS : '', partial: failed > 0 };
 }
 
 // ---------------------------------------------------------------------------------- Adzuna and JSearch (the user's own key)
@@ -335,7 +337,7 @@ async function adzuna({ profile, days, signal, onProgress, spend }) {
     onProgress(i + 1, allowed);
     await sleep(300);
   }
-  return { jobs: [...jobs.values()], note: allowed < calls.length ? tr('Today\'s requests are used up.') : '' };
+  return { jobs: [...jobs.values()], note: allowed < calls.length ? tr('Today\'s requests are used up.') : '', partial: allowed < calls.length };
 }
 
 // "... Ver mais", or a last sentence that breaks off: "Learn and", "conhecimento em"
@@ -352,10 +354,11 @@ async function jsearch({ profile, days, signal, onProgress, spend, turn }) {
   if (profile.anywhere || !where.length) where.push(land.name);
   const all = terms.flatMap((t) => where.map((w) => `${t} in ${w}`));
   const allowed = spend('jsearch', Math.min(2, all.length), 6, 190);
+  const span = Math.max(days, Math.ceil(all.length / 6) + 1);         // with many job names it takes days until each has had its turn
   const jobs = new Map();
   for (let i = 0; i < allowed; i++) {
     const q = all[(turn('jsearch') + i) % all.length];
-    const j = await keeping(() => [...jobs.values()], () => get(`${ENDPOINTS.jsearch}?${query({ query: q, country: land.code, date_posted: days <= 3 ? '3days' : days <= 7 ? 'week' : 'month', page: 1, num_pages: 1 })}`, { headers: { 'X-RapidAPI-Key': '{{secret}}', 'X-RapidAPI-Host': KEYS.jsearch.host }, signal, name: 'JSearch', secret: KEYS.jsearch.name }));
+    const j = await keeping(() => [...jobs.values()], () => get(`${ENDPOINTS.jsearch}?${query({ query: q, country: land.code, date_posted: span <= 3 ? '3days' : span <= 7 ? 'week' : 'month', page: 1, num_pages: 1 })}`, { headers: { 'X-RapidAPI-Key': '{{secret}}', 'X-RapidAPI-Host': KEYS.jsearch.host }, signal, name: 'JSearch', secret: KEYS.jsearch.name }));
     const list = Array.isArray(j.data) ? j.data : (j.data && j.data.jobs) || [];
     for (const x of list) {
       if (!x || !x.job_id || (x.job_country && x.job_country.toUpperCase() !== land.market)) continue;
@@ -370,7 +373,7 @@ async function jsearch({ profile, days, signal, onProgress, spend, turn }) {
     onProgress(i + 1, allowed);
   }
   turn('jsearch', allowed);
-  return { jobs: [...jobs.values()], note: allowed ? '' : tr('Today\'s searches are used up.') };
+  return { jobs: [...jobs.values()], note: allowed ? '' : tr('Today\'s searches are used up.'), partial: !allowed };
 }
 
 // ---------------------------------------------------------------------------------- employers' career pages

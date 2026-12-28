@@ -327,7 +327,7 @@ async function run(signal, R, { boards } = {}) {
       const r = await READ[id]({ profile: p, days: daysFor(id), signal, spend, turn, boards, onProgress: (a, b) => { parts[id] = `${a}/${b}`; paint(); } });
       line.found = r.jobs.length;
       line.note = r.note || '';
-      line.ok = true;
+      line.ok = !r.partial;
       raw.push(...r.jobs);
       present.push(...(r.present || []));
       parts[id] = 'done';
@@ -361,7 +361,6 @@ async function run(signal, R, { boards } = {}) {
   const unread = (j) => !!j.detail && !j.text && !j.html;
   const later = list.filter((x) => unread(x.job)).slice(p.anywhere ? MAX_DETAILS_ANYWHERE : MAX_DETAILS);
   report.unread = later.length;
-  R.queue = later.slice(0, 1000).map((x) => x.job);
   const waiting = new Set(later);
   list = list.filter((x) => !waiting.has(x));
   let read = 0;
@@ -377,9 +376,10 @@ async function run(signal, R, { boards } = {}) {
         job.agency = job.agency || !!d.agency;
         if (d.url) job.url = d.url;
       }
-    } catch (e) { if (e && e.name === 'AbortError') throw e; job.excerpt = true; }
+    } catch (e) { if (e && e.name === 'AbortError') throw e; job.excerpt = true; job.missed = true; }
     step(tr`Reading ads: ${++read} of ${total}`);
   });
+  R.queue = later.slice(0, 1000).map((x) => x.job);          // not before: a search that is stopped while it reads keeps the old queue
 
   // 4. judge and keep; of a job found twice, the entry whose source can later be asked whether it is still online
   const rank = ['companies', 'gupy', 'ba', 'jsearch', 'arbeitnow', 'adzuna'];
@@ -396,11 +396,18 @@ async function run(signal, R, { boards } = {}) {
   // 5. adverts that went offline leave the list; a saved one stays and says so
   step(tr('Checking which ads are still online'));
   for (const j of R.jobs) for (const b of present) if (b.prefix.length > 4 && j.id.startsWith(b.prefix)) { j.checkedAt = started; j.closed = !b.ids.has(j.id); }
-  const stale = R.jobs.filter((j) => j.detail && !j.closed && j.status !== 'hidden' && daysSince(j.checkedAt) > 1).sort((a, b) => (a.verdict.band === 'weak') - (b.verdict.band === 'weak') || a.checkedAt.localeCompare(b.checkedAt)).slice(0, 25);
+  const blank = (j) => !!j.missed && j.foundAt !== started;            // its text could not be read when it was found
+  const stale = R.jobs.filter((j) => j.detail && !j.closed && j.status !== 'hidden' && (blank(j) || daysSince(j.checkedAt) > 1)).sort((a, b) => blank(b) - blank(a) || (a.verdict.band === 'weak') - (b.verdict.band === 'weak') || a.checkedAt.localeCompare(b.checkedAt)).slice(0, 25);
   await pool(stale, 3, async (j) => {
-    try { const d = await details(j, signal); j.closed = !!d.gone; j.checkedAt = started; } catch (e) { if (e && e.name === 'AbortError') throw e; }
+    try {
+      const d = await details(j, signal);
+      j.closed = !!d.gone; j.checkedAt = started;
+      if (j.missed && d.text) { delete j.missed; j.text = d.text.slice(0, MAX_TEXT); j.excerpt = !!d.excerpt; j.agency = j.agency || !!d.agency; j.verdict = verdictOf(j, p); }
+    } catch (e) { if (e && e.name === 'AbortError') throw e; }
   });
   for (const j of R.jobs) if (j.until && Date.parse(j.until) < Date.now()) j.closed = true;
+  for (const j of R.jobs) if (j.verdict.out && !kept(j) && j.status !== 'hidden') leave(j, j.verdict.out);
+  R.jobs = R.jobs.filter((j) => !j.verdict.out || kept(j) || j.status === 'hidden');
   report.closed = R.jobs.filter((j) => j.closed && !kept(j)).length;
   const over = tidy(R);
   if (over) report.left.full = over;

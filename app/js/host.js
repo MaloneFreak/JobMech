@@ -44,16 +44,17 @@ export function on(event, fn) {
 
 // ---- storage inside the data folder -------------------------------------------------------
 
-/** JSON files that could not be read since the start: path -> where a copy was put. */
+/** Files that could not be read since the start: path -> where a copy was put. */
 export const damaged = new Map();
 
 /**
  * A damaged file reads as if it were missing, and the next save would write over it. So a copy goes to backups\damaged
  * first. The name carries a checksum: the same damage is copied once, not at every start.
  */
-async function keepDamaged(path, text) {
+export async function keepCopy(path, text) {
   const sum = crc32(utf8(text)).toString(16).padStart(8, '0');
-  const copy = 'backups/damaged/' + path.replace(/[\\/]+/g, '-').replace(/\.json$/i, '') + '-' + sum + '.json';
+  const [, name, ext] = /^(.*?)(\.\w+)?$/s.exec(path.replace(/[\\/]+/g, '-'));
+  const copy = 'backups/damaged/' + name + '-' + sum + (ext || '');
   damaged.set(path, copy);
   if (!(await store.exists(copy))) await store.write(copy, text);
 }
@@ -64,7 +65,7 @@ export const store = {
     const t = await store.read(path);
     if (t == null || !t.trim()) return fallback;
     try { return JSON.parse(t); } catch { /* below */ }
-    await keepDamaged(path, t).catch(() => {});
+    await keepCopy(path, t).catch(() => {});
     return fallback;
   },
   write(path, text) { return call('store.write', { path, text }); },

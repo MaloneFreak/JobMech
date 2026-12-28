@@ -60,6 +60,38 @@ export const ic = (name, size = 16) => {
 export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 export function mount(el, ...kids) { clear(el); append(el, kids); return el; }
 
+// ---- drawing again without getting in the way -------------------------------------------------
+// A click is a press and a release on the same element. Leaving a text field redraws the page, and that happens between
+// the two: the button under the pointer would be a new one, and the click would be lost.
+let pressed = false;
+const afterwards = [];
+const release = () => {
+  if (!pressed) return;
+  pressed = false;
+  setTimeout(() => { for (const fn of afterwards.splice(0)) { try { fn(); } catch (e) { console.error(e); } } });      // after the click itself
+};
+window.addEventListener('mousedown', () => { pressed = true; }, true);
+for (const what of ['mouseup', 'dragend']) window.addEventListener(what, release, true);
+window.addEventListener('blur', release);
+window.addEventListener('mousemove', (e) => { if (!e.buttons) release(); }, true);       // released outside the window
+
+/** Runs `fn` now, or once the mouse button that is down at the moment has done its click. */
+export function afterPress(fn) { if (pressed) { if (!afterwards.includes(fn)) afterwards.push(fn); } else fn(); }
+
+/** Runs `draw`, which builds the content of `root` anew, and gives the keyboard back to the field that had it. */
+export function keepFocus(root, draw) {
+  const at = document.activeElement;
+  const fields = () => [...root.querySelectorAll('input, textarea, select')];
+  const i = at && root.contains(at) ? fields().indexOf(at) : -1;
+  const from = i >= 0 ? at.selectionStart : null;
+  const to = i >= 0 ? at.selectionEnd : null;
+  draw();
+  const next = i >= 0 && !root.contains(at) ? fields()[i] : null;
+  if (!next || next.tagName !== at.tagName || next.type !== at.type) return;
+  next.focus({ preventScroll: true });
+  if (from != null) next.setSelectionRange(from, to);
+}
+
 // ---- toasts --------------------------------------------------------------------------------
 let toastHost = null;
 export function toast(message, { type = 'ok', action = null, ms = 4200 } = {}) {

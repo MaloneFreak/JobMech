@@ -1,6 +1,6 @@
 // The studio: paged preview of both documents, inline editing, review, AI refinements, design and export.
 import { state, getApp, saveApp, moveTo, TRASH_DAYS, STATUSES, statusOf, memoryForAi, activeSample } from '../store.js';
-import { h, ic, mount, clear, toast, menu, confirmDialog, segmented, switchEl, field, busy, pressable } from '../ui.js';
+import { h, ic, mount, clear, toast, menu, confirmDialog, segmented, switchEl, field, busy, pressable, afterPress, keepFocus } from '../ui.js';
 import { renderDoc, markFlags, LAYOUT_SCALE } from '../docs/render.js';
 import { assess, sourcesFor, sanitize, textFields } from '../humanizer.js';
 import { FACT_KINDS } from '../facts.js';
@@ -21,6 +21,8 @@ import { fs } from '../host.js';
 import { tr, locale } from '../i18n.js';
 
 const MM = 96 / 25.4;
+/** A date typed on the keyboard passes through the years 0002, 0020 and 0202 on its way to 2027. */
+const whole = (input) => !input.value || input.value >= '1900';
 const SS = devicePixelRatio >= 1.5 ? 1 : 2;      // supersampling of the preview on low-density screens
 
 export async function mount$(root, params, shell) {
@@ -73,6 +75,7 @@ export async function mount$(root, params, shell) {
       await fn({
         signal: ctrl.signal,
         onStatus: (m) => { status.textContent = m === 'thinking' ? tr('The model is thinking') : m; },
+        beforeChange: () => { if (editing) write(editing); },       // a line that is being typed right now counts as changed by hand
         onDelta: (t) => { status.textContent = `${label} · ` + tr`${Math.round(t.length / 6)} words`; },
       });
     } catch (e) {
@@ -115,7 +118,9 @@ export async function mount$(root, params, shell) {
     ui.z = z;
   }
 
-  function refresh({ keepScroll = true } = {}) {
+  function refresh({ keepScroll = true, inspectorToo = true } = {}) {
+    const open = editing && editing === document.activeElement ? { path: editing.dataset.edit, orig: editing.dataset.orig, text: editing.textContent, caret: caretIn(editing) } : null;
+    editing = null;
     const top = desk.scrollTop;
     const cv = renderDoc(app, 'cv', { editable: true });
     const letter = renderDoc(app, 'letter', { editable: true });
@@ -126,22 +131,56 @@ export async function mount$(root, params, shell) {
     const col = (label, res) => h('div.doc-col',
       h('div.cap', h('span.eyebrow', label), h('span.tiny.muted', (res.count > 1 ? tr`${res.count} pages` : tr`${res.count} page`) + (res.fitted ? tr(' · fitted') : ''))),
       res.pages.map((p) => h('div.sheet-wrap', h('div.ss', p))));
+    drawing = true;                      // taking away a line that is being edited is not the same as leaving it
     clear(deskInner);
+    drawing = false;
     if (ui.mode !== 'letter') deskInner.appendChild(col(names.cv, cv));
     if (ui.mode !== 'cv') deskInner.appendChild(col(names.letter, letter));
     applyZoom();
     if (keepScroll) desk.scrollTop = top;
-    renderInspector();
+    if (open) goOn(open);
+    if (inspectorToo) renderInspector();
   }
 
   // inline editing: click any text on the page
   let editing = null;
-  deskInner.addEventListener('mousedown', (e) => {
-    const el = e.target.closest('[data-edit]');
-    if (!el || el === editing) return;
+  let drawing = false;
+
+  /** Where the cursor stands in a line: [from, to] in characters. */
+  function caretIn(el) {
+    const s = getSelection();
+    if (!s.rangeCount || !el.contains(s.anchorNode) || !el.contains(s.focusNode)) return null;
+    const at = (node, offset) => { const r = document.createRange(); r.setStart(el, 0); r.setEnd(node, offset); return r.toString().length; };
+    return [at(s.anchorNode, s.anchorOffset), at(s.focusNode, s.focusOffset)];
+  }
+
+  function startEdit(el) {
     el.contentEditable = 'plaintext-only';
     el.dataset.orig = el.textContent;
     editing = el;
+  }
+
+  /** The page was drawn again while a line was being edited: the same line is open again, as far as it was typed. */
+  function goOn({ path, orig, text, caret }) {
+    const el = deskInner.querySelector(`[data-edit="${path}"]`);
+    if (!el || el.textContent !== orig) return;                  // it is gone, or says something else now
+    startEdit(el);
+    if (text !== orig) el.textContent = text;
+    el.focus({ preventScroll: true });
+    if (!caret) return;
+    const spot = (n) => {
+      const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node = null;
+      while (nodes.nextNode()) { node = nodes.currentNode; if (n <= node.length) return [node, n]; n -= node.length; }
+      return node ? [node, node.length] : [el, 0];
+    };
+    getSelection().setBaseAndExtent(...spot(caret[0]), ...spot(caret[1]));
+  }
+
+  deskInner.addEventListener('mousedown', (e) => {
+    const el = e.target.closest('[data-edit]');
+    if (!el || el === editing) return;
+    startEdit(el);
   });
   deskInner.addEventListener('keydown', (e) => {
     const el = e.target.closest('[data-edit]');
@@ -159,7 +198,7 @@ export async function mount$(root, params, shell) {
   });
   deskInner.addEventListener('focusout', (e) => {
     const el = e.target.closest('[data-edit]');
-    if (el && el.isContentEditable) commit(el, {});
+    if (el && el.isContentEditable && !drawing) commit(el, {});
   });
   deskInner.addEventListener('paste', (e) => {
     const el = e.target.closest('[data-edit]');
@@ -169,16 +208,14 @@ export async function mount$(root, params, shell) {
     document.execCommand('insertText', false, t);
   });
 
-  function commit(el, { insertAfter }) {
-    if (!el.isConnected) return;
+  /** Puts what a line says now into the documents: true when that changed them. An empty line stays until it is left. */
+  function write(el, { leaving = false, insertAfter = false } = {}) {
     const path = el.dataset.edit;
     const text = sanitize(el.textContent.replace(/\s+/g, ' '), { country: app.country, lang: app.language });
-    el.contentEditable = 'false';
-    editing = null;
     const isItem = /\.(bullets|details|paragraphs|recipient)\.\d+$/.test(path);
     const cut = path.lastIndexOf('.');
-    let focusPath = null;
-    if (text === (el.dataset.orig || '') && !insertAfter) { if (!text && isItem) { /* fall through: drop the empty item */ } else return; }
+    if (!text && isItem && !leaving) return false;
+    if (text === (el.dataset.orig || '') && !insertAfter && !(!text && isItem)) return false;
     if (path.endsWith('.period')) {
       const entry = deepGet(app, path.slice(0, -7));
       if (entry) { entry.period = text; entry.start = ''; entry.end = ''; }
@@ -186,21 +223,38 @@ export async function mount$(root, params, shell) {
       const list = deepGet(app, path.slice(0, cut));
       const i = +path.slice(cut + 1);
       if (Array.isArray(list)) {
-        if (!text) list.splice(i, 1);
-        else {
+        if (!text) {
+          list.splice(i, 1);
+          // the lines below move up, and a click may have opened one of them already
+          const next = editing && editing !== el ? editing.dataset.edit : '';
+          const n = next.slice(0, cut) === path.slice(0, cut) ? /^\.(\d+)$/.exec(next.slice(cut)) : null;
+          if (n && +n[1] > i) editing.dataset.edit = `${path.slice(0, cut)}.${n[1] - 1}`;
+        } else {
           list[i] = text;
-          if (insertAfter) { list.splice(i + 1, 0, ''); focusPath = `${path.slice(0, cut)}.${i + 1}`; }
+          if (insertAfter) list.splice(i + 1, 0, '');
         }
       }
     } else {
       deepSet(app, path, text);
     }
+    el.dataset.orig = text;
     persist();
+    return true;
+  }
+
+  const redraw = () => { if (!left) refresh(); };
+
+  function commit(el, { insertAfter = false } = {}) {
+    if (!el.isConnected) return;
+    el.contentEditable = 'false';
+    if (editing === el) editing = null;                // the click that ends this edit may have opened another line
+    if (!write(el, { leaving: true, insertAfter })) return;
+    if (!insertAfter) { afterPress(redraw); return; }
     refresh();
-    if (focusPath) {
-      const n = deskInner.querySelector(`[data-edit="${focusPath}"]`);
-      if (n) { n.contentEditable = 'plaintext-only'; n.dataset.orig = ''; editing = n; n.focus(); }
-    }
+    const path = el.dataset.edit;
+    const cut = path.lastIndexOf('.');
+    const n = deskInner.querySelector(`[data-edit="${path.slice(0, cut)}.${+path.slice(cut + 1) + 1}"]`);
+    if (n) { startEdit(n); n.focus(); }
   }
 
   function reveal(flag) {
@@ -310,7 +364,16 @@ export async function mount$(root, params, shell) {
   }
 
   // ------------------------------------------------------------------ inspector
+  let shown = '';
   function renderInspector() {
+    const now = ui.tab + (ui.tab === 'interview' ? ui.part : '');
+    const top = now === shown ? body.scrollTop : 0;
+    shown = now;
+    keepFocus(body, drawInspector);
+    body.scrollTop = top;
+  }
+
+  function drawInspector() {
     const q = ui.quality || { checks: [], flags: [], coverage: [], stats: {} };
     const todo = q.flags.length;
     const tab = (id, label, n) => h('button' + (ui.tab === id ? '.on' : ''), { onclick: () => { ui.tab = id; renderInspector(); } }, label, n ? h('span.n.warn', String(n)) : null);
@@ -601,7 +664,7 @@ export async function mount$(root, params, shell) {
       toast(tr('Headings switched. To translate the text itself, write the documents again.'), { type: 'info', action: { label: tr('Write again'), fn: regenerate } });
     });
     const dateIn = h('input.input', { type: 'date', value: app.letterDate || isoDate() });
-    dateIn.addEventListener('change', () => { app.letterDate = dateIn.value || isoDate(); save(); refresh(); });
+    dateIn.addEventListener('change', () => { if (!whole(dateIn)) return; app.letterDate = dateIn.value || isoDate(); save(); refresh({ inspectorToo: false }); });
 
     body.appendChild(h('div.col.gap-16',
       h('div', h('div.eyebrow.mb-8', tr('Format')),
@@ -619,16 +682,19 @@ export async function mount$(root, params, shell) {
         field(tr('Date on the documents'), dateIn))));
   }
 
+  const redrawBar = () => { if (!left) renderBar(); };
+  const redrawJob = () => { if (!left) { renderBar(); renderInspector(); } };
+
   function jobTab() {
     const an = (app.job && app.job.analysis) || null;
     const statusSel = h('select.select', STATUSES.map((s) => h('option', { value: s.id, selected: s.id === app.status }, s.label)));
     statusSel.addEventListener('change', () => setStatus(statusSel.value));
     const applied = h('input.input', { type: 'date', value: app.appliedAt || '' });
-    applied.addEventListener('change', () => { app.appliedAt = applied.value; for (const t of app.trail || []) if (t.status === 'applied') t.at = applied.value; persist(); });
+    applied.addEventListener('change', () => { if (!whole(applied)) return; app.appliedAt = applied.value; for (const t of app.trail || []) if (t.status === 'applied') t.at = applied.value; persist(); });
     const news = h('input.input', { type: 'date', value: app.followUpAt || '' });
-    news.addEventListener('change', () => { app.followUpAt = news.value; persist(); });
+    news.addEventListener('change', () => { if (!whole(news)) return; app.followUpAt = news.value; persist(); });
     const talk = h('input.input', { type: 'datetime-local', value: app.interviewAt || '' });
-    talk.addEventListener('change', () => { const was = app.status; setInterview(app, talk.value); save(); if (app.status !== was) { renderBar(); renderInspector(); } });
+    talk.addEventListener('change', () => { if (!whole(talk)) return; const was = app.status; setInterview(app, talk.value); save(); if (app.status !== was) afterPress(redrawJob); });
     const guess = jobTypeOf({ ...app, jobType: '', contract: an && an.job ? an.job.contract : '' });
     const typeSel = h('select.select', h('option', { value: '', selected: !app.jobType }, guess ? tr`${jobTypeLabel(guess)} (from the posting)` : jobTypeLabel('')), JOB_TYPES.map((t) => h('option', { value: t.id, selected: t.id === app.jobType }, t.label)));
     typeSel.addEventListener('change', () => { app.jobType = typeSel.value; save(); });
@@ -638,9 +704,9 @@ export async function mount$(root, params, shell) {
     notes.value = app.notes || '';
     notes.addEventListener('input', () => { app.notes = notes.value; persist(); });
     const titleIn = h('input.input', { value: app.title || '' });
-    titleIn.addEventListener('change', () => { app.title = titleIn.value.trim() || app.title; save(); renderBar(); });
+    titleIn.addEventListener('change', () => { app.title = titleIn.value.trim() || app.title; save(); afterPress(redrawBar); });
     const compIn = h('input.input', { value: app.company || '' });
-    compIn.addEventListener('change', () => { app.company = compIn.value.trim(); save(); renderBar(); });
+    compIn.addEventListener('change', () => { app.company = compIn.value.trim(); save(); afterPress(redrawBar); });
 
     body.appendChild(h('div.col.gap-12',
       h('div.grid-2', field(tr('Status'), statusSel), field(tr('Applied on'), applied)),

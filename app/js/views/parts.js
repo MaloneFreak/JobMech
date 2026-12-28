@@ -89,7 +89,10 @@ export function photoPicker(onChange = () => {}) {
       toast(tr('Portrait saved. It is only used where a photo is customary.'));
     } catch (e) { toast(e.message, { type: 'bad' }); }
   });
-  remove.addEventListener('click', async () => { await setPhoto(''); draw(); onChange(); });
+  remove.addEventListener('click', async () => {
+    try { await setPhoto(''); } catch (e) { toast(tr('The last change could not be saved: ') + e.message, { type: 'bad' }); }
+    draw(); onChange();
+  });
   draw();
   const el = h('div.row-top.gap-16', box, input,
     h('div.col',

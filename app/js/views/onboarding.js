@@ -57,7 +57,7 @@ export function run(shell) {
 
     const go = async (n) => {
       const cur = steps[step];
-      if (cur && cur.leave) await cur.leave();
+      try { if (cur && cur.leave) await cur.leave(); } catch (e) { toast(tr('The last change could not be saved: ') + ((e && e.message) || e), { type: 'bad' }); return; }
       if (n >= steps.length) { await finish(); return; }
       step = Math.max(0, n);
       draw();
@@ -80,7 +80,7 @@ export function run(shell) {
         step > 0 ? h('button.btn.btn-ghost', { onclick: () => go(step - 1) }, ic('arrowLeft', 16), tr('Back')) : null,
         dots, h('div.grow'),
         step === 0 ? h('button.btn.btn-ghost', { onclick: () => bringOver({ replacing: false }), title: tr('Bring over your data from a backup or from another JobMech copy') }, ic('upload', 16), tr('I already have JobMech data')) : null,
-        h('button.btn.btn-ghost', { onclick: finish }, tr('Skip for now')), next);
+        h('button.btn.btn-ghost', { onclick: () => go(steps.length) }, tr('Skip for now')), next);
     }
 
     const point = (icon, text) => h('div.pt', ic(icon, 16), h('div', text));

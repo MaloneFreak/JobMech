@@ -1,7 +1,7 @@
 // Memory: everything JobMech knows about you. Profile, career story, verified facts and known gaps,
 // all kept in data/memory.md so you (or any other AI tool) can read and edit it. The writing style tab
 // holds a text of your own (data/writing-sample.md) that shows how you write; no facts are taken from it.
-import { state, subscribe, saveMemory, saveRawMemory, saveSettings, serializeMemory, reloadMemory, reloadSample, saveSample, activeSample } from '../store.js';
+import { state, subscribe, saveMemory, saveRawMemory, missingHeadings, saveSettings, serializeMemory, reloadMemory, reloadSample, saveSample, activeSample } from '../store.js';
 import { MIN_WORDS, styleExcerpt, styleStats } from '../style.js';
 import { h, ic, mount, clear, toast, confirmDialog, promptDialog, switchEl, busy } from '../ui.js';
 import { storyEditor, photoPicker, profileForm } from './parts.js';
@@ -9,7 +9,7 @@ import { tidyMemory } from '../ai/pipeline.js';
 import { readiness } from '../ai/client.js';
 import { addGaps } from '../store.js';
 import { fs } from '../host.js';
-import { uid, isoDate, debounce } from '../util.js';
+import { uid, isoDate, debounce, unsaved } from '../util.js';
 import { tr, locale } from '../i18n.js';
 
 const BY_HAND = 'Added by hand';        // stored in memory.md like this in every language, translated when shown
@@ -24,6 +24,8 @@ export async function mount$(root, params) {
   let reread = null;              // what the open tab does when memory.md was changed in another program
   const off = subscribe((what) => { if (what === 'memory' && reread) reread(); });
   const failed = (e) => toast(tr('The last change could not be saved: ') + ((e && e.message) || e), { type: 'bad' });
+
+  const keep = async () => { try { await saveMemory(); return true; } catch (e) { failed(e); return false; } };
 
   const tabs = [
     ['profile', 'user', tr('Profile')],
@@ -91,13 +93,13 @@ export async function mount$(root, params) {
         const del = h('button.btn.btn-icon.btn-sm.btn-ghost', { title: tr('Delete') }, ic('trash', 14));
         edit.addEventListener('click', async () => {
           const v = await promptDialog(tr('Edit fact'), { value: f.fact || f.a, multiline: true, hint: f.q ? tr`Asked: ${f.q}` : '' });
-          if (v == null) return;
+          if (v == null || !v.trim()) return;                  // an empty fact says nothing: there is a button to delete it
           if (f.fact || !f.q) f.fact = v.trim(); else f.a = v.trim();
-          await saveMemory(); drawFacts();
+          await keep(); drawFacts();
         });
         del.addEventListener('click', async () => {
           state.memory.facts = state.memory.facts.filter((x) => x !== f);
-          await saveMemory(); drawFacts(); drawNav();
+          await keep(); drawFacts(); drawNav();
         });
         return h('div.fact',
           h('div.f', f.fact || f.a), h('div.row.gap-4', edit, del),
@@ -108,7 +110,7 @@ export async function mount$(root, params) {
 
     const drawGaps = () => {
       mount(gapsEl, state.memory.gaps.length
-        ? state.memory.gaps.map((g) => h('span.gapchip', g, h('button', { title: tr('Remove'), onclick: async () => { state.memory.gaps = state.memory.gaps.filter((x) => x !== g); await saveMemory(); drawGaps(); drawNav(); } }, ic('x', 12))))
+        ? state.memory.gaps.map((g) => h('span.gapchip', g, h('button', { title: tr('Remove'), onclick: async () => { state.memory.gaps = state.memory.gaps.filter((x) => x !== g); await keep(); drawGaps(); drawNav(); } }, ic('x', 12))))
         : h('div.small.muted', tr('Nothing yet. When you say "I don\'t have this" to a question, it is listed here.')));
     };
 
@@ -117,14 +119,14 @@ export async function mount$(root, params) {
       const v = await promptDialog(tr('Add a fact'), { multiline: true, placeholder: tr('For example: At Accenture I trained two new colleagues on the SAP invoice workflow.'), ok: tr('Add') });
       if (!v || !v.trim()) return;
       state.memory.facts.push({ id: uid('f'), label: BY_HAND, date: isoDate(), fact: v.trim(), q: '', a: '' });
-      await saveMemory(); drawFacts(); drawNav();
+      await keep(); drawFacts(); drawNav();
     });
     const addGap = h('button.btn.btn-sm', ic('plus', 14), tr('Add a gap'));
     addGap.addEventListener('click', async () => {
       const v = await promptDialog(tr('Something you do not have'), { placeholder: tr('For example: No experience with SAP FI/CO'), ok: tr('Add') });
       if (!v || !v.trim()) return;
       addGaps([v.trim()]);
-      await saveMemory(); drawGaps(); drawNav();
+      await keep(); drawGaps(); drawNav();
     });
 
     const raw = state.memory.facts.filter((f) => !f.fact && (f.q || f.a)).length;
@@ -192,15 +194,34 @@ export async function mount$(root, params) {
     const path = state.info.dataDir + '\\memory.md';
     const ta = h('textarea.textarea.selectable.mono', { style: { minHeight: '330px', fontSize: '12px' }, spellcheck: 'false' });
     ta.value = serializeMemory();
+    let was = ta.value;
+    const put = async () => {
+      const lost = missingHeadings(ta.value);
+      if (lost.length) { toast(tr`Nothing was saved, because the text below these headings would be lost: ${lost.join(', ')}. Put them back, each on a line of its own.`, { type: 'bad' }); return false; }
+      try { await saveRawMemory(ta.value); await saveMemory(); } catch (e) { failed(e); return false; }
+      ta.value = was = serializeMemory();
+      unsaved.delete(ask);
+      drawNav();
+      toast(tr('memory.md saved.'));
+      return true;
+    };
+    // Unlike the other tabs, this one is only saved with its button.
+    const ask = async () => {
+      if (ta.value === was) return;
+      if (await confirmDialog(tr('Save your changes to memory.md?'), tr('You changed the text of the memory file and have not saved it.'), { ok: tr('Save'), cancel: tr('Discard') }) && !(await put())) {
+        await navigator.clipboard.writeText(ta.value).then(() => toast(tr('Your text is in the clipboard, so that you can paste it again.'), { type: 'info', ms: 12000 })).catch(() => {});
+      }
+      was = ta.value;
+      unsaved.delete(ask);
+    };
+    ta.addEventListener('input', () => { if (ta.value === was) unsaved.delete(ask); else unsaved.add(ask); });
+    leave = ask;
+    reread = () => { if (ta.value === was) ta.value = was = serializeMemory(); };
     const saveBtn = h('button.btn.btn-primary.btn-sm', ic('save', 14), tr('Save changes'));
     saveBtn.addEventListener('click', async () => {
       const ok = await confirmDialog(tr('Replace memory with this text?'), tr('JobMech will re-read the file. Keep the four "##" headings so it can find each part. The Profile block is rewritten from the Profile tab.'), { ok: tr('Save') });
       if (!ok) return;
-      await saveRawMemory(ta.value);
-      await saveMemory();
-      ta.value = serializeMemory();
-      drawNav();
-      toast(tr('memory.md saved.'));
+      await put();
     });
     const auto = switchEl(state.settings.memory.autoSave !== false, async (v) => { state.settings.memory.autoSave = v; await saveSettings(); }, tr('Always save new answers to memory'));
     mount(body,

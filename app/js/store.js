@@ -3,11 +3,12 @@
 //   profile.json       personal details
 //   photo.jpg          portrait
 //   memory.md          career story, verified facts and known gaps (human readable, the AI reads it too)
+//   story-draft.json   what was typed as "Your background" and not saved to memory yet
 //   writing-sample.md  a text the user wrote, so that the documents can follow their way of writing
 //   applications/*.json one file per application + index.json
 //   trash/*.json       deleted applications, kept for 30 days
 //   unfinished/*.json  what the AI had already written when a run broke off
-import { store as disk, secrets, app as hostApp } from './host.js';
+import { store as disk, secrets, app as hostApp, keepCopy } from './host.js';
 import { uid, isoDate, addDays } from './util.js';
 import { normalizeLang } from './doclang.js';
 import { PROVIDERS } from './ai/providers.js';
@@ -185,6 +186,27 @@ function parseFactItem(raw) {
   return o;
 }
 
+/**
+ * The headings a text for memory.md would need and does not have: without its heading, everything below it is lost.
+ * A part that holds nothing at present may be missing.
+ */
+export function missingHeadings(md) {
+  const found = new Set(String(md || '').split(/\r?\n/).map((line) => { const m = /^##\s+(.+?)\s*$/.exec(line); return m ? sectionKey(m[1]) : null; }));
+  const { story, facts, gaps } = state.memory;
+  return [['story', story.trim()], ['facts', facts.length], ['gaps', gaps.length]].filter(([key, has]) => has && !found.has(key)).map(([key]) => '## ' + SECTION[key]);
+}
+
+/** Text that belongs to no part, or stands in the profile block, which is written anew at every save. */
+function strayText(md) {
+  let part = null;
+  return String(md || '').split(/\r?\n/).some((line) => {
+    const m = /^##\s+(.+?)\s*$/.exec(line);
+    if (m && sectionKey(m[1])) { part = sectionKey(m[1]); return false; }
+    if (part && part !== 'profile') return false;
+    return !!line.trim() && !/^(?:#|>|\s*[-*] [^:]{1,40}:)/.test(line);
+  });
+}
+
 export function serializeMemory() {
   const p = state.profile || {};
   const row = (k, v) => (v ? `- ${k}: ${v}\n` : '');
@@ -228,6 +250,8 @@ export async function reloadMemory() {
   const md = await disk.read('memory.md');
   if (md == null) { state.memory = { story: '', facts: [], gaps: [] }; lastMemoryText = null; return false; }
   if (md === lastMemoryText) return false;
+  // Edited in another program, and a heading went missing on the way: the next save would drop the text below it.
+  if (missingHeadings(md).length || strayText(md)) await keepCopy('memory.md', md).catch(() => {});
   state.memory = parseMemory(md);
   lastMemoryText = md;
   emit('memory');
@@ -388,7 +412,7 @@ async function loadIndex() {
   const all = await disk.list('applications');
   const files = all.filter((f) => /^app_.+\.json$/.test(f.name));
   const saved = all.find((f) => f.name === 'index.json');
-  const idx = await disk.readJson('applications/index.json', null);
+  const idx = await disk.readJson('applications/index.json', null).catch(() => null);
   const ids = new Set(files.map((f) => f.name.replace(/\.json$/, '')));
   // The index is written after the application it describes, so a newer application means that it missed something.
   const current = saved && files.every((f) => String(f.modified) <= String(saved.modified));
@@ -398,11 +422,11 @@ async function loadIndex() {
   } else {
     const list = [];
     for (const { name } of files) {
-      const a = await disk.readJson('applications/' + name, null);
+      const a = await disk.readJson('applications/' + name, null).catch(() => null);        // one file that another program holds must not stop the start
       if (a && a.id) list.push(summarize(a)); else state.unreadable.push(name);
     }
     state.apps = list;
-    await writeIndex();
+    await writeIndex().catch((e) => hostApp.log('WARN', 'The list of applications could not be saved: ' + e.message));      // it is made again at the next start
   }
   state.apps.sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)));
 }
@@ -488,6 +512,12 @@ export function newApp() {
 export const loadDraft = () => disk.readJson('draft.json', null);
 export const saveDraft = (d) => disk.writeJson('draft.json', d);
 export const clearDraft = () => disk.remove('draft.json');
+
+// The same for the background next to it, as long as it is not in memory: { story, base }, base being the story in memory
+// that the typing started from.
+export const loadStoryDraft = () => disk.readJson('story-draft.json', null);
+export const saveStoryDraft = (d) => disk.writeJson('story-draft.json', d);
+export const clearStoryDraft = () => disk.remove('story-draft.json');
 
 // ---------------------------------------------------------------------------------- JobMech 1 -> 2
 
